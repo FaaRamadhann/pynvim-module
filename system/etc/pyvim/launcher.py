@@ -2,7 +2,7 @@
 """Faa PyVim bootstrap.
 
 Validates the Python runtime and the bundled pure-Python dependencies before
-handing control to the unchanged upstream pyvim.py.
+handing control to the bundled pyvim.py.
 
 The shell launcher already checks /system/bin/python3 and the vendor folders.
 This bootstrap turns an incompatible/partial runtime into a clear PyVim error

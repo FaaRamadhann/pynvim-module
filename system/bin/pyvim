@@ -1,17 +1,25 @@
 #!/system/bin/sh
 # Faa PyVim launcher.
 #
-# Python sengaja TIDAK dibundel. Runtime berasal dari Faa Magisk Python:
-#   /system/bin/python3 -> /system/bin/python3.14
-# Source + dependency pure-Python berada di /system/etc/pyvim.
+# Python 3.14.7 (arm64) DIBUNDEL di modul ini, pola yang sama seperti FaaDL:
+#   interpreter : /system/bin/pyvim-python3.14
+#   PYTHONHOME  : /system/lib64/faapyvim (stdlib + libpython3.14.so)
+#
+# Tidak perlu modul Faa Magisk Python terpisah.
 
-PYTHON="/system/bin/python3"
+PYTHON="/system/bin/pyvim-python3.14"
+PYTHONHOME_DIR="/system/lib64/faapyvim"
 PYVIM_HOME="/system/etc/pyvim"
 
 if [ ! -x "$PYTHON" ]; then
-    echo "[PyVim] ERROR: Faa Magisk Python is required." >&2
-    echo "[PyVim] /system/bin/python3 tidak ditemukan." >&2
-    echo "[PyVim] Install FaaRamadhann/Magisk-Python first, lalu reboot." >&2
+    echo "[PyVim] ERROR: interpreter bundled tidak ditemukan: $PYTHON" >&2
+    echo "[PyVim] Reinstall modul Faa PyVim." >&2
+    exit 127
+fi
+
+if [ ! -d "$PYTHONHOME_DIR/lib/python3.14" ] || [ ! -f "$PYTHONHOME_DIR/libpython3.14.so" ]; then
+    echo "[PyVim] ERROR: runtime Python bundled tidak lengkap di $PYTHONHOME_DIR." >&2
+    echo "[PyVim] Reinstall modul Faa PyVim." >&2
     exit 127
 fi
 
@@ -29,8 +37,11 @@ for dep in prompt_toolkit pygments wcwidth; do
     fi
 done
 
-export PYTHONPATH="$PYVIM_HOME/vendor:$PYVIM_HOME${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONHOME="$PYTHONHOME_DIR"
+export LD_LIBRARY_PATH="$PYTHONHOME_DIR/lib/python3.14/lib-dynload:$PYTHONHOME_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PYTHONPATH="$PYVIM_HOME/vendor:$PYVIM_HOME"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONNOUSERSITE=1
+export SSL_CERT_DIR="/system/etc/security/cacerts"
 
 exec "$PYTHON" "$PYVIM_HOME/launcher.py" "$@"

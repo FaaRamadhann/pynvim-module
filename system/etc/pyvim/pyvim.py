@@ -42,7 +42,7 @@ except ImportError:
     raise SystemExit(2)
 
 APP_NAME = "PyVim"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 @dataclass
@@ -60,7 +60,7 @@ class FileBuffer:
 class PyVim:
     def __init__(self, paths: list[str], *, clean: bool = False):
         self.mode = "NORMAL"
-        self.message = "PyVim 0.1.0 — :help for commands"
+        self.message = "PyVim 0.2.0 — :help for commands"
         self.command_buffer = Buffer()
         self.command_visible = False
         self.search_pattern = ""

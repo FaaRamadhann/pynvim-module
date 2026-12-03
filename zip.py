@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """zip.py - pack the Faa PyVim Magisk module into an installable ZIP.
 
-The repository root is the Magisk module root (like Faa Magisk Python), so
-module.prop, customize.sh, META-INF/, and system/ end up at the ZIP root.
+The repository root is the Magisk module root (like Faa Magisk Python and
+FaaDL), so module.prop, customize.sh, META-INF/, and system/ end up at the ZIP
+root.
+
+The module bundles the arm64 Python 3.14.7 runtime privately at
+system/lib64/faapyvim, so it does not depend on the faapython module and does
+not collide with it.
 
 Usage:
     python zip.py
@@ -20,9 +25,13 @@ import sys
 import zipfile
 
 APP_NAME = "faapyvim"
-COMMANDS = ("pyvim", "pynvim", "vi", "vim")
+COMMANDS = ("pyvim", "pynvim", "pyvi")
+
 ROOT = pathlib.Path(__file__).resolve().parent
-VENDOR = ROOT / "system" / "etc" / "pyvim" / "vendor"
+
+RUNTIME_PREFIX = "system/lib64/faapyvim/"
+RUNTIME_BIN = "system/bin/pyvim-python3.14"
+EXPECTED_ELF_MACHINE = 183  # EM_AARCH64
 
 REQUIRED = [
     "module.prop",
@@ -34,11 +43,23 @@ REQUIRED = [
     "system/etc/pyvim/vendor/prompt_toolkit/__init__.py",
     "system/etc/pyvim/vendor/pygments/__init__.py",
     "system/etc/pyvim/vendor/wcwidth/__init__.py",
+    "system/etc/pyvim/runtime/LICENSE-Magisk-Python.txt",
+    "system/etc/pyvim/runtime/NOTICE.txt",
+    RUNTIME_BIN,
+    RUNTIME_PREFIX + "libpython3.14.so",
+    RUNTIME_PREFIX + "lib/python3.14/os.py",
+    RUNTIME_PREFIX + "lib/python3.14/encodings/__init__.py",
 ] + [f"system/bin/{name}" for name in COMMANDS]
+
+REQUIRED_DIRS = [
+    RUNTIME_PREFIX + "lib/python3.14",
+    RUNTIME_PREFIX + "lib/python3.14/lib-dynload",
+]
 
 EXECUTABLES = {
     "customize.sh",
     "META-INF/com/google/android/update-binary",
+    RUNTIME_BIN,
     *[f"system/bin/{name}" for name in COMMANDS],
 }
 
@@ -118,6 +139,10 @@ def check_vendor_versions(module_dir: pathlib.Path) -> None:
             sys.exit(f"Versi vendor {name} tidak cocok: {found!r} != {expected!r}")
 
 
+def is_runtime_path(rel: str) -> bool:
+    return rel == RUNTIME_BIN or rel.startswith(RUNTIME_PREFIX)
+
+
 def validate_tree(module_dir: pathlib.Path) -> None:
     if not module_dir.is_dir():
         sys.exit(f"Module dir tidak ditemukan: {module_dir}")
@@ -126,36 +151,49 @@ def validate_tree(module_dir: pathlib.Path) -> None:
     if missing:
         sys.exit("File wajib hilang: " + ", ".join(missing))
 
+    missing_dirs = [name for name in REQUIRED_DIRS if not (module_dir / name).is_dir()]
+    if missing_dirs:
+        sys.exit("Direktori runtime hilang: " + ", ".join(missing_dirs))
+
+    data = (module_dir / RUNTIME_BIN).read_bytes()[:20]
+    if data[:4] != b"\x7fELF":
+        sys.exit(f"{RUNTIME_BIN} bukan binary ELF")
+    machine = int.from_bytes(data[18:20], "little")
+    if machine != EXPECTED_ELF_MACHINE:
+        sys.exit(f"{RUNTIME_BIN} bukan aarch64 (e_machine={machine})")
+
     for name in (
         "customize.sh",
         "META-INF/com/google/android/update-binary",
-        "system/bin/pyvim",
-        "system/bin/pynvim",
-        "system/bin/vi",
-        "system/bin/vim",
+        *(f"system/bin/{cmd}" for cmd in COMMANDS),
     ):
         check_lf(module_dir / name)
 
     check_vendor_versions(module_dir)
 
     for path in module_dir.rglob("*"):
-        rel = path.relative_to(module_dir).as_posix()
-        if any(part in EXCLUDE_DIRS for part in path.relative_to(module_dir).parts):
+        rel_path = path.relative_to(module_dir)
+        rel = rel_path.as_posix()
+        if any(part in EXCLUDE_DIRS for part in rel_path.parts):
             continue
         if path.is_symlink():
             sys.exit(f"Symlink tidak didukung di paket: {rel}")
         if path.is_file():
-            if path.suffix.lower() in FORBIDDEN_SUFFIXES:
-                sys.exit(f"File binary tidak boleh masuk modul: {rel}")
             low = rel.lower()
-            if low.startswith("system/lib/") or low.startswith("system/lib64/"):
-                sys.exit(f"Python/runtime library tidak boleh dibundel: {rel}")
+            runtime = is_runtime_path(rel)
+            if path.suffix.lower() in FORBIDDEN_SUFFIXES and not runtime:
+                sys.exit(f"File binary tidak boleh masuk modul: {rel}")
+            if low.startswith(("system/lib/", "system/lib64/")) and not runtime:
+                sys.exit(f"Library di luar runtime tidak boleh dibundel: {rel}")
             if low.startswith("system/bin/python"):
-                sys.exit(f"Interpreter Python tidak boleh dibundel: {rel}")
-            if "site-packages" in low:
+                sys.exit(f"Interpreter bare tidak boleh dibundel: {rel}")
+            if "site-packages" in low and not runtime:
                 sys.exit(f"site-packages tidak boleh dibundel: {rel}")
-            if path.name.startswith("libpython") and path.suffix == ".so":
-                sys.exit(f"libpython tidak boleh dibundel: {rel}")
+            if path.name.startswith("libpython") and not runtime:
+                sys.exit(f"libpython di luar runtime tidak boleh dibundel: {rel}")
+
+    if list(module_dir.rglob("__pycache__")):
+        sys.exit("__pycache__ tidak boleh masuk paket")
 
     prop = (module_dir / "module.prop").read_text(encoding="utf-8")
     for key in ("id=", "name=", "version=", "versionCode=", "author=", "description="):
@@ -207,7 +245,8 @@ def build(module_dir: pathlib.Path, out_zip: pathlib.Path) -> pathlib.Path:
             parts = name.rstrip("/").split("/")
             if name.startswith("/") or ".." in parts:
                 sys.exit(f"ZIP cacat, path tidak aman: {name}")
-            if any(part.lower().endswith(tuple(FORBIDDEN_SUFFIXES)) for part in parts):
+            rel = name.rstrip("/")
+            if rel.lower().endswith(tuple(FORBIDDEN_SUFFIXES)) and not is_runtime_path(rel):
                 sys.exit(f"ZIP cacat, file binary terlarang: {name}")
         for name in REQUIRED:
             if name not in names:
