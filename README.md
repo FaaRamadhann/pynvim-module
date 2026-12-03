@@ -77,7 +77,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.2.zip
+build/faapyvim-v0.2.3.zip
 ```
 
 ZIP berisi `module.prop` di root (bukan di dalam folder bersarang), dan
@@ -164,6 +164,12 @@ Di dalam PyVim:
 | `pyvim: not found` | Reboot setelah memasang modul; cek `ls -l /system/bin/pyvim`. |
 | Editor terbuka tapi tombol tidak berfungsi | Pakai terminal/TTY sungguhan (`adb shell`, terminal emulator, atau root shell). |
 | Perangkat x86_64 | Belum didukung; runtime yang dibundel hanya arm64. |
+
+## Line ending
+
+Saat menyimpan, PyVim menormalkan `CRLF` dan `CR` menjadi `LF`, lalu menulis
+byte UTF-8 mentah tanpa konversi newline dari OS. File yang dibuka dengan CRLF
+akan tersimpan sebagai LF.
 
 ## Lisensi
 

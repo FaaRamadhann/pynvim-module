@@ -44,7 +44,7 @@ except ImportError:
     raise SystemExit(2)
 
 APP_NAME = "PyVim"
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 
 @dataclass
@@ -62,7 +62,7 @@ class FileBuffer:
 class PyVim:
     def __init__(self, paths: list[str], *, clean: bool = False):
         self.mode = "NORMAL"
-        self.message = "PyVim 0.2.2 — :help for commands"
+        self.message = "PyVim 0.2.3 — :help for commands"
         self.command_buffer = Buffer()
         self.command_visible = False
         self.search_pattern = ""
@@ -416,19 +416,36 @@ class PyVim:
 
     def _save(self, filename: Optional[str] = None) -> bool:
         entry = self.current
+
         if filename:
             entry.path = Path(filename).expanduser()
             entry.name = str(entry.path)
+
         if entry.path is None:
             self.message = "No file name. Use :w filename"
             return False
+
         try:
             entry.path.parent.mkdir(parents=True, exist_ok=True)
-            entry.path.write_text(entry.text_area.text, encoding="utf-8", newline="")
-            entry.saved_text = entry.text_area.text
-            self._last_snapshot[id(entry)] = entry.text_area.text
-            self.message = f'"{entry.path}" written'
+
+            buffer = entry.text_area.buffer
+
+            # Normalize every line ending to Unix LF.
+            content = buffer.text.replace("\r\n", "\n").replace("\r", "\n")
+
+            if content != buffer.text:
+                cursor = buffer.cursor_position
+                buffer.text = content
+                buffer.cursor_position = min(cursor, len(content))
+
+            # Write raw UTF-8 bytes: no Windows newline conversion.
+            entry.path.write_bytes(content.encode("utf-8"))
+
+            entry.saved_text = content
+            self._last_snapshot[id(entry)] = content
+            self.message = f'"{entry.path}" written (LF)'
             return True
+
         except OSError as exc:
             self.message = f"Write error: {exc}"
             return False
