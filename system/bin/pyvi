@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Faa Ramadhan
 # pyvim source tidak membedakan perilaku berdasarkan sys.argv[0];
 # delegasi ini setara dengan menjalankan pyvim secara langsung.
 exec /system/bin/pyvim "$@"

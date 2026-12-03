@@ -77,7 +77,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.0.zip
+build/faapyvim-v0.2.1.zip
 ```
 
 ZIP berisi `module.prop` di root (bukan di dalam folder bersarang), dan
@@ -164,6 +164,25 @@ Di dalam PyVim:
 | `pyvim: not found` | Reboot setelah memasang modul; cek `ls -l /system/bin/pyvim`. |
 | Editor terbuka tapi tombol tidak berfungsi | Pakai terminal/TTY sungguhan (`adb shell`, terminal emulator, atau root shell). |
 | Perangkat x86_64 | Belum didukung; runtime yang dibundel hanya arm64. |
+
+## Lisensi
+
+Kode Faa PyVim dilisensikan di bawah **GNU General Public License v3.0 atau
+lebih baru (GPL-3.0-or-later)**. Teks lengkapnya ada di [`LICENSE`](LICENSE).
+
+Komponen pihak ketiga tetap memakai lisensinya masing-masing:
+
+| Komponen | Lisensi |
+| --- | --- |
+| CPython 3.14.7 | PSF License |
+| prompt_toolkit | BSD-3-Clause |
+| Pygments | BSD-2-Clause |
+| wcwidth | MIT |
+| Faa Magisk Python (packaging/wrapper) | MIT |
+
+Notice lengkap ada di `system/etc/pyvim/runtime/NOTICE.txt`,
+`system/etc/pyvim/runtime/LICENSE-Magisk-Python.txt`, dan
+`system/etc/pyvim/vendor/*.dist-info/`.
 
 ## Catatan
 

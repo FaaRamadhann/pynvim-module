@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Faa Ramadhan
 # customize.sh - Faa PyVim (Magisk / KernelSU / APatch)
 #
 # Python 3.14.7 (arm64) DIBUNDEL di modul ini dengan pola yang sama seperti
@@ -15,10 +17,10 @@ if ! command -v ui_print >/dev/null 2>&1; then
   ui_print() { echo "$1"; }
 fi
 
-MODVER="0.2.0"
+MODVER="0.2.1"
 if [ -f "$MODPATH/module.prop" ]; then
   MODVER=$(grep "^version=" "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2)
-  [ -z "$MODVER" ] && MODVER="0.2.0"
+  [ -z "$MODVER" ] && MODVER="0.2.1"
 fi
 
 ui_print " "

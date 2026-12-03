@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Faa Ramadhan
 # Faa PyVim launcher.
 #
 # Python 3.14.7 (arm64) DIBUNDEL di modul ini, pola yang sama seperti FaaDL:

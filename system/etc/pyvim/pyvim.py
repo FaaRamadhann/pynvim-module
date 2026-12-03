@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Faa Ramadhan
 """
 PyVim - a single-file, terminal-native modal text editor.
 
@@ -42,7 +44,7 @@ except ImportError:
     raise SystemExit(2)
 
 APP_NAME = "PyVim"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 
 @dataclass
@@ -60,7 +62,7 @@ class FileBuffer:
 class PyVim:
     def __init__(self, paths: list[str], *, clean: bool = False):
         self.mode = "NORMAL"
-        self.message = "PyVim 0.2.0 — :help for commands"
+        self.message = "PyVim 0.2.1 — :help for commands"
         self.command_buffer = Buffer()
         self.command_visible = False
         self.search_pattern = ""

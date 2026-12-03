@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Faa Ramadhan
 """zip.py - pack the Faa PyVim Magisk module into an installable ZIP.
 
 The repository root is the Magisk module root (like Faa Magisk Python and
@@ -34,6 +36,7 @@ RUNTIME_BIN = "system/bin/pyvim-python3.14"
 EXPECTED_ELF_MACHINE = 183  # EM_AARCH64
 
 REQUIRED = [
+    "LICENSE",
     "module.prop",
     "customize.sh",
     "META-INF/com/google/android/update-binary",

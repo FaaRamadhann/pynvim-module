@@ -75,7 +75,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.0.zip
+build/faapyvim-v0.2.1.zip
 ```
 
 The ZIP contains `module.prop` at its root, not inside a nested folder, and
@@ -162,6 +162,25 @@ Inside PyVim:
 | `pyvim: not found` | Reboot after installing the module; check `ls -l /system/bin/pyvim`. |
 | Editor opens but keys do not work | Use a real terminal/TTY (`adb shell`, terminal emulator, or a root shell). |
 | Device is x86_64 | Not supported by this release; the bundled runtime is arm64-only. |
+
+## License
+
+Faa PyVim code is licensed under the **GNU General Public License v3.0 or
+later (GPL-3.0-or-later)**. The full text is in [`LICENSE`](LICENSE).
+
+Third-party components keep their own licenses:
+
+| Component | License |
+| --- | --- |
+| CPython 3.14.7 | PSF License |
+| prompt_toolkit | BSD-3-Clause |
+| Pygments | BSD-2-Clause |
+| wcwidth | MIT |
+| Faa Magisk Python (packaging/wrapper) | MIT |
+
+Full notices are in `system/etc/pyvim/runtime/NOTICE.txt`,
+`system/etc/pyvim/runtime/LICENSE-Magisk-Python.txt`, and
+`system/etc/pyvim/vendor/*.dist-info/`.
 
 ## Notes
 

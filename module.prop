@@ -1,6 +1,6 @@
 id=faapyvim
 name=Faa PyVim
-version=0.2.0
-versionCode=2
+version=0.2.1
+versionCode=3
 author=Faa Ramadhan
 description=PyVim, editor teks modal terminal (pyvim/pynvim/pyvi). Python 3.14.7 arm64 dan dependency pure-Python sudah dibundel; tidak perlu modul Python terpisah.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Faa Ramadhan
 """Faa PyVim bootstrap.
 
 Validates the Python runtime and the bundled pure-Python dependencies before
