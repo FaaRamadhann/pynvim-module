@@ -1,0 +1,6 @@
+id=faapyvim
+name=Faa PyVim
+version=0.1.0
+versionCode=1
+author=Faa Ramadhan
+description=PyVim, editor teks modal terminal (pyvim/pynvim/vi/vim). Membutuhkan Faa Magisk Python sebagai runtime; Python tidak dibundel.

@@ -1,0 +1,36 @@
+#!/system/bin/sh
+# Faa PyVim launcher.
+#
+# Python sengaja TIDAK dibundel. Runtime berasal dari Faa Magisk Python:
+#   /system/bin/python3 -> /system/bin/python3.14
+# Source + dependency pure-Python berada di /system/etc/pyvim.
+
+PYTHON="/system/bin/python3"
+PYVIM_HOME="/system/etc/pyvim"
+
+if [ ! -x "$PYTHON" ]; then
+    echo "[PyVim] ERROR: Faa Magisk Python is required." >&2
+    echo "[PyVim] /system/bin/python3 tidak ditemukan." >&2
+    echo "[PyVim] Install FaaRamadhann/Magisk-Python first, lalu reboot." >&2
+    exit 127
+fi
+
+if [ ! -f "$PYVIM_HOME/launcher.py" ] || [ ! -f "$PYVIM_HOME/pyvim.py" ]; then
+    echo "[PyVim] ERROR: source PyVim tidak lengkap di $PYVIM_HOME." >&2
+    echo "[PyVim] Reinstall modul Faa PyVim." >&2
+    exit 127
+fi
+
+for dep in prompt_toolkit pygments wcwidth; do
+    if [ ! -d "$PYVIM_HOME/vendor/$dep" ]; then
+        echo "[PyVim] ERROR: dependency bundled '$dep' tidak ditemukan." >&2
+        echo "[PyVim] Reinstall modul Faa PyVim." >&2
+        exit 127
+    fi
+done
+
+export PYTHONPATH="$PYVIM_HOME/vendor:$PYVIM_HOME${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONNOUSERSITE=1
+
+exec "$PYTHON" "$PYVIM_HOME/launcher.py" "$@"

@@ -1,0 +1,7 @@
+# Faa PyVim vendored Python dependencies
+#
+# These are pure-Python wheels, vendored into system/etc/pyvim/vendor so the
+# module never runs pip at runtime and never downloads dependencies silently.
+prompt_toolkit==3.0.53
+pygments==2.21.0
+wcwidth==0.2.14

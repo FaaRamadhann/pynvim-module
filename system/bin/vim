@@ -1,0 +1,4 @@
+#!/system/bin/sh
+# pyvim source tidak membedakan perilaku berdasarkan sys.argv[0];
+# delegasi ini setara dengan menjalankan pyvim secara langsung.
+exec /system/bin/pyvim "$@"

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+system/bin/* text eol=lf
+META-INF/com/google/android/update-binary text eol=lf
+system/etc/pyvim/vendor/** -text
