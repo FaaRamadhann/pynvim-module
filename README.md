@@ -77,7 +77,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.1.zip
+build/faapyvim-v0.2.2.zip
 ```
 
 ZIP berisi `module.prop` di root (bukan di dalam folder bersarang), dan

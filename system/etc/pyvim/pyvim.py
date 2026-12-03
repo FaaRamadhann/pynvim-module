@@ -44,7 +44,7 @@ except ImportError:
     raise SystemExit(2)
 
 APP_NAME = "PyVim"
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 
 @dataclass
@@ -62,7 +62,7 @@ class FileBuffer:
 class PyVim:
     def __init__(self, paths: list[str], *, clean: bool = False):
         self.mode = "NORMAL"
-        self.message = "PyVim 0.2.1 — :help for commands"
+        self.message = "PyVim 0.2.2 — :help for commands"
         self.command_buffer = Buffer()
         self.command_visible = False
         self.search_pattern = ""
@@ -572,6 +572,14 @@ class PyVim:
                 self._set_mode("NORMAL")
             else:
                 self._set_mode("NORMAL")
+
+        @kb.add("enter", filter=Condition(lambda: self.mode in ("INSERT", "REPLACE")))
+        def insert_newline(event):
+            # Do not copy the previous line's leading whitespace.
+            # This also prevents terminals that paste multiline text as
+            # ordinary keystrokes (without bracketed-paste support) from
+            # accumulating indentation on every pasted line.
+            event.current_buffer.newline(copy_margin=False)
 
         @kb.add("enter", filter=Condition(lambda: self.mode in ("COMMAND", "SEARCH")))
         def command_enter(event):
