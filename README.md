@@ -1,9 +1,11 @@
+[English](README_EN.md) | **Bahasa Indonesia**
+
 # Faa PyVim
 
-Magisk / KernelSU / APatch module for **PyVim**, a terminal-native modal text
-editor written in Python.
+Modul Magisk / KernelSU / APatch untuk **PyVim**, editor teks modal yang
+berjalan di terminal dan ditulis dengan Python.
 
-The module provides three system commands:
+Modul ini menyediakan tiga perintah:
 
 ```text
 pyvim
@@ -11,17 +13,18 @@ pynvim
 pyvi
 ```
 
-All three run the same `pyvim.py`. The source does not branch on `sys.argv[0]`,
-so `pynvim` and `pyvi` are behavior-preserving delegates to `/system/bin/pyvim`.
+Ketiganya menjalankan `pyvim.py` yang sama. Source PyVim tidak membedakan
+perilaku berdasarkan `sys.argv[0]`, jadi `pynvim` dan `pyvi` hanya meneruskan
+argumen ke `/system/bin/pyvim`.
 
-`vi` and `vim` are intentionally **not** provided, so the ROM's own binaries are
-left untouched.
+`vi` dan `vim` sengaja **tidak** disediakan, sehingga binary bawaan ROM tetap
+utuh.
 
-## Bundled Python runtime
+## Runtime Python sudah dibundel
 
-Python is included in this module. You do **not** need to install
+Python sudah disertakan di dalam modul ini. Kamu **tidak perlu** memasang
 [`FaaRamadhann/Magisk-Python`](https://github.com/FaaRamadhann/Magisk-Python)
-first.
+lebih dulu.
 
 ```text
 Python 3.14.7 (CPython, arm64-v8a / AArch64)
@@ -32,39 +35,40 @@ Python 3.14.7 (CPython, arm64-v8a / AArch64)
                 └─ lib/python3.14/  (stdlib + lib-dynload)
 ```
 
-The runtime is kept in a private `faapyvim` directory using the same pattern as
-FaaDL (`/system/lib64/<app>` + private `PYTHONHOME`). Consequences:
+Runtime disimpan di direktori privat `faapyvim` dengan pola yang sama seperti
+FaaDL (`/system/lib64/<app>` + `PYTHONHOME` privat). Konsekuensinya:
 
-- No `/system/bin/python3` symlink is created, so the module does not conflict
-  with the `faapython` module if both are installed.
-- Nothing outside `/system/lib64/faapyvim` is modified.
-- The bundled runtime is arm64-only. x86_64 devices are not supported by this
-  release.
+- Tidak dibuat symlink `/system/bin/python3`, jadi modul ini tidak bentrok
+  dengan modul `faapython` bila keduanya terpasang.
+- Tidak ada file di luar `/system/lib64/faapyvim` yang diubah.
+- Runtime yang dibundel hanya untuk arm64. Perangkat x86_64 belum didukung
+  oleh rilis ini.
 
-The launcher sets `PYTHONHOME`, `LD_LIBRARY_PATH`, `PYTHONPATH`,
-`PYTHONDONTWRITEBYTECODE=1`, and `PYTHONNOUSERSITE=1` before executing the
-private interpreter. No `pip install` happens at runtime.
+Launcher mengatur `PYTHONHOME`, `LD_LIBRARY_PATH`, `PYTHONPATH`,
+`PYTHONDONTWRITEBYTECODE=1`, dan `PYTHONNOUSERSITE=1` sebelum menjalankan
+interpreter privat. Tidak ada `pip install` saat runtime.
 
-If the bundled interpreter or stdlib is missing, the launcher exits with code
-`127` and prints:
+Kalau interpreter atau stdlib yang dibundel hilang, launcher berhenti dengan
+kode `127` dan mencetak:
 
 ```text
 [PyVim] ERROR: interpreter bundled tidak ditemukan: /system/bin/pyvim-python3.14
 [PyVim] Reinstall modul Faa PyVim.
 ```
 
-## Install
+## Instalasi
 
-1. Install `faapyvim` from the ZIP in the Magisk / KernelSU / APatch app.
-2. Reboot so `/system/bin` and `/system/lib64` mounts are active.
-3. Run `pyvim --version`.
+1. Pasang `faapyvim` dari file ZIP lewat aplikasi Magisk / KernelSU / APatch.
+2. Reboot agar mount `/system/bin` dan `/system/lib64` aktif.
+3. Jalankan `pyvim --version`.
 
-The installer checks the bundled runtime and PyVim imports, then reports either
-`OK: PyVim siap dipakai.` or a clear error.
+Installer akan memeriksa runtime Python, source PyVim, dan dependency yang
+dibundel, lalu menampilkan `OK: PyVim siap dipakai.` atau pesan error yang
+jelas.
 
 ## Build
 
-From the repository root:
+Dari root repository:
 
 ```sh
 python zip.py
@@ -76,97 +80,100 @@ Output:
 build/faapyvim-v0.2.0.zip
 ```
 
-The ZIP contains `module.prop` at its root, not inside a nested folder, and
-`system/bin/*` plus the interpreter are stored with executable permission.
+ZIP berisi `module.prop` di root (bukan di dalam folder bersarang), dan
+`system/bin/*` beserta interpreter disimpan dengan permission executable.
 
-Useful variants:
+Varian lain:
 
 ```sh
 python zip.py --no-version          # build/faapyvim.zip
 python zip.py -o test.zip           # build/test.zip
 ```
 
-`zip.py` validates before writing:
+`zip.py` memvalidasi sebelum menulis ZIP:
 
-- all required files and runtime directories exist;
-- the bundled interpreter is an AArch64 ELF (`e_machine=183`);
-- vendored dependency versions match `requirements-vendor.txt`;
-- no `__pycache__` is included;
-- no bare `python*` interpreter is installed into `/system/bin`;
-- libraries only exist under `system/lib64/faapyvim/`;
-- shell scripts use LF, not CRLF;
-- ZIP entry names use `/`, not `\`;
-- `module.prop` is at the ZIP root;
-- launchers and the interpreter retain executable bits.
+- semua file wajib dan direktori runtime tersedia;
+- interpreter yang dibundel adalah ELF AArch64 (`e_machine=183`);
+- versi dependency vendor cocok dengan `requirements-vendor.txt`;
+- tidak ada `__pycache__` yang ikut;
+- tidak ada interpreter `python*` telanjang di `/system/bin`;
+- library hanya berada di bawah `system/lib64/faapyvim/`;
+- shell script memakai LF, bukan CRLF;
+- nama entry ZIP memakai `/`, bukan `\`;
+- `module.prop` berada di root ZIP;
+- launcher dan interpreter tetap memiliki executable bit.
 
-## Vendored dependencies
+## Dependency yang dibundel
 
-| Package | Version | Why |
+| Paket | Versi | Kegunaan |
 | --- | --- | --- |
-| `prompt_toolkit` | 3.0.53 | TUI framework used by PyVim |
+| `prompt_toolkit` | 3.0.53 | Framework TUI yang dipakai PyVim |
 | `pygments` | 2.21.0 | Syntax highlighting |
-| `wcwidth` | 0.2.14 | `prompt_toolkit` dependency (pure Python) |
+| `wcwidth` | 0.2.14 | Dependency `prompt_toolkit` (pure Python) |
 
-All three are pure Python. Their license files and metadata are retained under
-`system/etc/pyvim/vendor/*.dist-info/` so the module ships the required
-attribution. `wcwidth` is pinned to 0.2.14 because newer wheels for the 0.9.x
-line contain platform-specific compiled extensions; 0.2.14 is the pure Python
-release compatible with `prompt_toolkit`'s `wcwidth>=0.1.4` requirement.
+Ketiganya pure Python. File license dan metadata tetap disertakan di
+`system/etc/pyvim/vendor/*.dist-info/` agar atribusi tidak hilang. `wcwidth`
+dipin ke 0.2.14 karena wheel 0.9.x berisi ekstensi binary; 0.2.14 adalah rilis
+pure Python yang memenuhi kebutuhan `prompt_toolkit` (`wcwidth>=0.1.4`).
 
-Runtime licensing/attribution is in `system/etc/pyvim/runtime/NOTICE.txt` and
+Atribusi dan license runtime ada di
+`system/etc/pyvim/runtime/NOTICE.txt` dan
 `system/etc/pyvim/runtime/LICENSE-Magisk-Python.txt`.
 
-## Usage
+## Penggunaan
 
 ```sh
-pyvim                 # empty buffer
-pyvim main.py         # open a file
-pyvim a.py b.txt      # multiple buffers
+pyvim                 # buffer kosong
+pyvim main.py         # buka file
+pyvim a.py b.txt      # beberapa buffer
 pynvim main.py        # alias
 pyvi main.py          # alias
 pyvim --help
 pyvim --version
 ```
 
-Inside PyVim:
+Di dalam PyVim:
 
-- `i`, `a`, `o`, `O` enter Insert mode
-- `h/j/k/l` move
-- `:w`, `:q`, `:wq`, `:q!` write/quit
+- `i`, `a`, `o`, `O` masuk Insert mode
+- `h/j/k/l` untuk bergerak
+- `:w`, `:q`, `:wq`, `:q!` untuk simpan/keluar
 - `:e FILE`, `:bn`, `:bp`, `:ls`, `:buffer N`
 - `:set number`, `:set wrap`, `:%s/old/new/g`
-- `/` search, `n`/`N` next/previous match
+- `/` untuk mencari, `n`/`N` untuk hasil berikutnya/sebelumnya
 
-## Paths
+## Path
 
-| Path | Purpose |
+| Path | Fungsi |
 | --- | --- |
-| `/system/bin/pyvim` | main launcher |
+| `/system/bin/pyvim` | launcher utama |
 | `/system/bin/pynvim` | alias |
 | `/system/bin/pyvi` | alias |
-| `/system/bin/pyvim-python3.14` | bundled CPython interpreter (arm64) |
-| `/system/lib64/faapyvim/` | bundled `PYTHONHOME` (stdlib + shared libs) |
-| `/system/etc/pyvim/launcher.py` | runtime validation + bootstrap |
-| `/system/etc/pyvim/pyvim.py` | PyVim source (version aligned to module) |
-| `/system/etc/pyvim/vendor/` | bundled pure-Python dependencies |
+| `/system/bin/pyvim-python3.14` | interpreter CPython bundled (arm64) |
+| `/system/lib64/faapyvim/` | `PYTHONHOME` bundled (stdlib + shared library) |
+| `/system/etc/pyvim/launcher.py` | validasi runtime + bootstrap |
+| `/system/etc/pyvim/pyvim.py` | source PyVim (versi disamakan dengan modul) |
+| `/system/etc/pyvim/vendor/` | dependency pure-Python yang dibundel |
 
 ## Troubleshooting
 
-| Symptom | Fix |
+| Gejala | Solusi |
 | --- | --- |
-| `[PyVim] ERROR: interpreter bundled tidak ditemukan` | Reinstall the PyVim ZIP; do not copy files manually. |
-| `[PyVim] ERROR: runtime Python bundled tidak lengkap` | Reinstall the ZIP; the runtime tree is partial. |
-| `[PyVim] ERROR: dependency bundled ... tidak ditemukan` | Reinstall the ZIP; the vendor tree is incomplete. |
-| `pyvim: not found` | Reboot after installing the module; check `ls -l /system/bin/pyvim`. |
-| Editor opens but keys do not work | Use a real terminal/TTY (`adb shell`, terminal emulator, or a root shell). |
-| Device is x86_64 | Not supported by this release; the bundled runtime is arm64-only. |
+| `[PyVim] ERROR: interpreter bundled tidak ditemukan` | Reinstall ZIP PyVim; jangan menyalin file modul secara manual. |
+| `[PyVim] ERROR: runtime Python bundled tidak lengkap` | Reinstall ZIP; struktur runtime tidak utuh. |
+| `[PyVim] ERROR: dependency bundled ... tidak ditemukan` | Reinstall ZIP; folder vendor tidak lengkap. |
+| `pyvim: not found` | Reboot setelah memasang modul; cek `ls -l /system/bin/pyvim`. |
+| Editor terbuka tapi tombol tidak berfungsi | Pakai terminal/TTY sungguhan (`adb shell`, terminal emulator, atau root shell). |
+| Perangkat x86_64 | Belum didukung; runtime yang dibundel hanya arm64. |
 
-## Notes
+## Catatan
 
-- Validated statically and with host Python 3.15.2; on-device execution was not
-  possible because no Android device was attached via adb.
-- Bundling the runtime adds about 30.5 MB uncompressed to the module.
-- `/system` is read-only, so the launcher sets `PYTHONDONTWRITEBYTECODE=1`.
-- `PYTHONNOUSERSITE=1` prevents user site-packages from overriding the bundled
-  dependencies.
-- The module does not modify Faa Magisk Python, FaaDL, or any ROM `vi`/`vim`.
+- Sudah divalidasi secara statis dan dengan Python host 3.15.2; eksekusi di
+  perangkat belum bisa dilakukan karena tidak ada perangkat Android yang
+  terhubung lewat adb.
+- Runtime menambah sekitar 30,5 MB (uncompressed) ke modul; ZIP sekitar 11,2 MB.
+- `/system` bersifat read-only, jadi launcher mengatur
+  `PYTHONDONTWRITEBYTECODE=1`.
+- `PYTHONNOUSERSITE=1` mencegah site-packages pengguna menimpa dependency
+  yang dibundel.
+- Modul ini tidak mengubah Faa Magisk Python, FaaDL, atau binary `vi`/`vim`
+  bawaan ROM.

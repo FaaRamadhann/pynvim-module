@@ -70,6 +70,7 @@ EXCLUDE_FILES = {
     ".gitignore",
     ".gitattributes",
     "README.md",
+    "README_EN.md",
     "requirements-vendor.txt",
     "zip.py",
 }
