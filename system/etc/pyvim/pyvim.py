@@ -48,7 +48,7 @@ except ImportError:
 
 
 APP_NAME = "PyVim"
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 
 
 class PromptMargin(Margin):
@@ -85,6 +85,7 @@ class PyVim:
         self.command_buffer = Buffer()
         self.search_pattern = ""
         self.search_forward = True
+        self._search_reverse = False
         self.clean = clean
 
         self.buffers: list[FileBuffer] = []
@@ -95,6 +96,7 @@ class PyVim:
 
         self._visual_anchor: Optional[int] = None
         self._visual_kind = "char"
+        self._replace_origin: list[tuple[int, Optional[str]]] = []
         self._register = ""
         self._register_linewise = False
         self._exit_requested = False
@@ -180,7 +182,7 @@ class PyVim:
         if self.mode == "COMMAND":
             return ":"
         if self.mode == "SEARCH":
-            return "/"
+            return "?" if self._search_reverse else "/"
         return ""
 
     def _build_ui(self) -> None:
@@ -260,7 +262,15 @@ class PyVim:
             entry.text_area.buffer.selection_state = None
 
     def _set_mode(self, mode: str) -> None:
+        previous_mode = self.mode
         self.mode = mode
+
+        # Track the characters that Replace mode overwrote in this editing
+        # session, so Backspace can restore them instead of leaving gaps.
+        if mode == "REPLACE" and previous_mode != "REPLACE":
+            self._replace_origin.clear()
+        elif mode != "REPLACE":
+            self._replace_origin.clear()
 
         for i, entry in enumerate(self.buffers):
             entry.text_area.read_only = not (
@@ -322,14 +332,59 @@ class PyVim:
         buf = self.current.text_area.buffer
         pos = buf.cursor_position
         text = buf.text
+        original = text[pos] if pos < len(text) and text[pos] != "\n" else None
 
-        if pos < len(text) and text[pos] != "\n":
-            new_text = text[:pos] + ch + text[pos + 1:]
+        self._replace_origin.append((pos, original))
+        if len(self._replace_origin) > 500:
+            del self._replace_origin[0]
+
+        # Buffer.insert_text() already implements Vim-like Replace semantics:
+        # it overwrites characters but inserts instead of overwriting a
+        # newline.  It also updates the document atomically, which is much
+        # faster than rebuilding the whole buffer for every typed character.
+        buf.insert_text(ch, overwrite=True)
+
+    def _replace_backspace(self) -> None:
+        buf = self.current.text_area.buffer
+
+        if self._replace_origin:
+            pos, original = self._replace_origin.pop()
+            pos = max(0, min(pos, len(buf.text)))
+            buf.cursor_position = pos
+
+            if original is None:
+                if pos < len(buf.text):
+                    buf.delete(1)
+            else:
+                text = buf.text
+                self._set_buffer_text(
+                    buf,
+                    text[:pos] + original + text[pos + 1:],
+                    pos,
+                )
         else:
-            new_text = text[:pos] + ch + text[pos:]
+            buf.delete_before_cursor()
 
-        self._set_buffer_text(buf, new_text, pos + 1)
-        self._snapshot()
+        self.app.invalidate()
+
+    def _replace_delete(self) -> None:
+        buf = self.current.text_area.buffer
+        buf.delete(1)
+        self._replace_origin.clear()
+        self.app.invalidate()
+
+    def _replace_insert_text(self, data: str) -> None:
+        """Paste text in Replace mode, overwriting one line at a time."""
+        buf = self.current.text_area.buffer
+        lines = data.split("\n")
+
+        for index, line in enumerate(lines):
+            if line:
+                buf.insert_text(line, overwrite=True)
+            if index < len(lines) - 1:
+                buf.insert_text("\n")
+
+        self._replace_origin.clear()
 
     def _update_visual_selection(self) -> None:
         if self._visual_anchor is None or self.mode not in ("VISUAL", "VISUAL LINE"):
@@ -448,11 +503,13 @@ class PyVim:
                 if insert_at == len(text) and text and not text.endswith("\n"):
                     prefix = "\n"
                 value = prefix + value
+                # Put the cursor on the first character of the pasted block.
+                cursor = insert_at + len(prefix)
             else:
                 insert_at = line_start
+                cursor = line_start
 
             new_text = text[:insert_at] + value + text[insert_at:]
-            cursor = insert_at + max(0, len(value) - 1)
 
         self._set_buffer_text(buf, new_text, cursor)
         self._snapshot()
@@ -475,7 +532,13 @@ class PyVim:
         elif key in ("0", "KEY_HOME"):
             buf.cursor_position = line_start
         elif key in ("$", "KEY_END"):
-            buf.cursor_position = line_end
+            # Vim puts the cursor on the last character of the line.  Using
+            # line_end would place it on the newline, where "x" would join
+            # lines instead of deleting the last character.
+            buf.cursor_position = (
+                max(line_start, line_end - 1) if line_end > line_start
+                else line_start
+            )
         elif key == "^":
             line = doc.current_line
             buf.cursor_position = line_start + (
@@ -619,6 +682,9 @@ class PyVim:
         elif key == "/":
             self._open_search()
 
+        elif key == "?":
+            self._open_search(reverse=True)
+
         elif key == "n":
             self._find_next(reverse=not self.search_forward)
 
@@ -665,9 +731,11 @@ class PyVim:
         self.message = ""
         self._set_mode("COMMAND")
 
-    def _open_search(self) -> None:
+    def _open_search(self, reverse: bool = False) -> None:
+        self._search_reverse = reverse
         self.command_buffer.text = ""
-        self.message = "Search: enter pattern and press Enter"
+        direction = "backward" if reverse else "forward"
+        self.message = f"Search {direction}: enter pattern and press Enter"
         self._set_mode("SEARCH")
 
     def _find_next(self, reverse: bool = False) -> None:
@@ -733,7 +801,6 @@ class PyVim:
             entry.name = str(target_path)
             entry.text_area.lexer = self._make_lexer(target_path)
             entry.saved_text = content
-            self._last_snapshot[id(entry)] = content
 
             self.message = f'"{target_path}" written (LF)'
             return True
@@ -753,8 +820,7 @@ class PyVim:
             resolved = path.resolve()
             for i, entry in enumerate(self.buffers):
                 if entry.path and entry.path.resolve() == resolved:
-                    self.current_index = i
-                    self._refresh_layout()
+                    self._switch_buffer(i)
                     self.message = f"Buffer {i + 1}: {entry.name}"
                     return
         except OSError as exc:
@@ -767,14 +833,16 @@ class PyVim:
             self.message = str(exc.code or f"Unable to open: {filename}")
             return
 
-        self.current_index = len(self.buffers) - 1
-        self._refresh_layout()
+        self._switch_buffer(len(self.buffers) - 1)
         self.message = f"Opened {filename}"
 
     def _switch_buffer(self, new_index: int) -> None:
         if not self.buffers:
             return
 
+        # Finish the current edit session so typed-but-not-yet-snapshotted
+        # changes do not get lost from the undo history.
+        self._snapshot()
         self._clear_all_selections()
         self.current_index = new_index % len(self.buffers)
         self.mode = "NORMAL"
@@ -810,14 +878,23 @@ class PyVim:
         elif command in ("w", "write"):
             self._save()
 
-        elif command in ("wq", "x", "xit"):
+        elif command == "wq":
             # Save current buffer, then refuse to exit if another buffer
             # still contains unsaved changes.
             if self._save():
                 self._quit_editor(force=False)
 
+        elif command in ("x", "xit"):
+            if not self.current.modified:
+                self._quit_editor(force=False)
+            elif self._save():
+                self._quit_editor(force=False)
+
         elif command.startswith("w "):
             self._save(command[2:].strip())
+
+        elif command == "e":
+            self.message = "Usage: :e filename"
 
         elif command.startswith("e "):
             self._open_file(command[2:].strip())
@@ -968,13 +1045,15 @@ class PyVim:
     def _register_bindings(self) -> None:
         kb = self.kb
 
-        @kb.add("c-c")
+        @kb.add("c-c", eager=True)
         def interrupt(event):
             if self.mode in ("VISUAL", "VISUAL LINE"):
                 self._copy_selection()
-            else:
-                self.message = "Use :q to quit"
-                self._set_mode("NORMAL")
+                return
+            if self.mode in ("INSERT", "REPLACE"):
+                self._snapshot()
+            self.message = "Use :q to quit"
+            self._set_mode("NORMAL")
 
         @kb.add("escape", eager=True)
         def escape(event):
@@ -992,6 +1071,7 @@ class PyVim:
         @kb.add(
             Keys.BracketedPaste,
             filter=Condition(lambda: self.mode in ("INSERT", "REPLACE")),
+            eager=True,
         )
         def bracketed_paste(event):
             data = event.data
@@ -1001,14 +1081,33 @@ class PyVim:
             data = data.replace("\r\n", "\n").replace("\r", "\n")
 
             if self.mode == "REPLACE":
-                for char in data:
-                    if char == "\n":
-                        event.current_buffer.newline(copy_margin=False)
-                    else:
-                        self._replace_char_at_cursor(char)
+                self._replace_insert_text(data)
             else:
                 event.current_buffer.insert_text(data)
-                self._snapshot()
+
+            self._snapshot()
+            self.message = f"Pasted {len(data)} character(s)"
+            self.app.invalidate()
+
+        @kb.add(
+            Keys.BracketedPaste,
+            filter=Condition(lambda: self.mode == "NORMAL"),
+            eager=True,
+        )
+        def bracketed_paste_normal(event):
+            data = event.data
+            if not data:
+                return
+
+            data = data.replace("\r\n", "\n").replace("\r", "\n")
+            buf = self.current.text_area.buffer
+            pos = buf.cursor_position
+            new_text = buf.text[:pos] + data + buf.text[pos:]
+            cursor = min(len(new_text), pos + len(data))
+            if cursor > pos:
+                cursor -= 1
+            self._set_buffer_text(buf, new_text, cursor)
+            self._snapshot()
 
             self.message = f"Pasted {len(data)} character(s)"
             self.app.invalidate()
@@ -1016,10 +1115,46 @@ class PyVim:
         @kb.add(
             "enter",
             filter=Condition(lambda: self.mode in ("INSERT", "REPLACE")),
+            eager=True,
         )
         def insert_newline(event):
             event.current_buffer.newline(copy_margin=False)
+            if self.mode == "REPLACE":
+                self._replace_origin.clear()
             self._snapshot()
+
+        @kb.add(
+            Keys.ControlH,
+            filter=Condition(lambda: self.mode == "REPLACE"),
+            eager=True,
+        )
+        def replace_backspace(event):
+            self._replace_backspace()
+
+        @kb.add(
+            Keys.Delete,
+            filter=Condition(lambda: self.mode == "REPLACE"),
+            eager=True,
+        )
+        def replace_delete(event):
+            self._replace_delete()
+
+        @kb.add(
+            "tab",
+            filter=Condition(lambda: self.mode == "REPLACE"),
+            eager=True,
+        )
+        def replace_tab(event):
+            self._replace_char_at_cursor("\t")
+
+        for literal in ("n", "N", "/", "?"):
+            @kb.add(
+                literal,
+                filter=Condition(lambda: self.mode == "REPLACE"),
+                eager=True,
+            )
+            def replace_literal(event, _literal=literal):
+                self._replace_char_at_cursor(_literal)
 
         @kb.add(
             "<any>",
@@ -1028,19 +1163,74 @@ class PyVim:
         )
         def replace_char(event):
             key = event.key_sequence[0].key
+            data = event.data
             buf = event.current_buffer
-            if key == Keys.Left:
-                buf.cursor_left()
-            elif key == Keys.Right:
-                buf.cursor_right()
-            elif key == Keys.Up:
-                buf.cursor_up()
-            elif key == Keys.Down:
-                buf.cursor_down()
+
+            if key == Keys.Escape or data == "\x1b":
+                self._snapshot()
+                self._set_mode("NORMAL")
+
+            elif key == Keys.BracketedPaste:
+                data = data.replace("\r\n", "\n").replace("\r", "\n")
+                if data:
+                    self._replace_insert_text(data)
+                    self._snapshot()
+                    self.message = f"Pasted {len(data)} character(s)"
+                    self.app.invalidate()
+
+            elif key in (Keys.ControlM, Keys.ControlJ):
+                buf.insert_text("\n")
+                self._replace_origin.clear()
+                self._snapshot()
+
             elif key == Keys.ControlH:  # Backspace
-                buf.cursor_left()
-            elif len(event.data) == 1 and event.data.isprintable():
-                self._replace_char_at_cursor(event.data)
+                self._replace_backspace()
+
+            elif key == Keys.Delete:
+                self._replace_delete()
+
+            elif key in (
+                Keys.Left, Keys.Right, Keys.Up, Keys.Down,
+                Keys.Home, Keys.End,
+            ):
+                self._replace_origin.clear()
+                movement = {
+                    Keys.Left: "KEY_LEFT",
+                    Keys.Right: "KEY_RIGHT",
+                    Keys.Up: "KEY_UP",
+                    Keys.Down: "KEY_DOWN",
+                    Keys.Home: "KEY_HOME",
+                    Keys.End: "KEY_END",
+                }[key]
+                self._move_cursor_key(movement)
+
+            elif key == Keys.ControlI:  # Tab
+                self._replace_char_at_cursor("\t")
+
+            elif key == Keys.ControlC:
+                self._snapshot()
+                self.message = "Use :q to quit"
+                self._set_mode("NORMAL")
+
+            elif key == Keys.ControlS:
+                self._save()
+
+            elif key == Keys.ControlZ:
+                self._snapshot()
+                self._set_mode("NORMAL")
+                self.undo()
+
+            elif key == Keys.ControlY:
+                self.redo()
+
+            elif key == Keys.ControlN:
+                self._switch_buffer(self.current_index + 1)
+
+            elif key == Keys.ControlP:
+                self._switch_buffer(self.current_index - 1)
+
+            elif len(data) == 1 and data.isprintable():
+                self._replace_char_at_cursor(data)
 
         @kb.add(
             "enter",
@@ -1051,10 +1241,11 @@ class PyVim:
             self.command_buffer.text = ""
 
             if self.mode == "SEARCH":
-                self.search_pattern = value
-                self.search_forward = True
+                if value:
+                    self.search_pattern = value
+                self.search_forward = not self._search_reverse
                 self._set_mode("NORMAL")
-                self._find_next(reverse=False)
+                self._find_next(reverse=self._search_reverse)
             else:
                 self._execute_command(value)
 
@@ -1068,21 +1259,62 @@ class PyVim:
         def enter_visual_line(event):
             self._normal("V")
 
+        @kb.add("n", filter=normal_filter, eager=True)
+        def search_next_key(event):
+            self._normal("n")
+
+        @kb.add("N", filter=normal_filter, eager=True)
+        def search_previous_key(event):
+            self._normal("N")
+
+        @kb.add("/", filter=normal_filter, eager=True)
+        def search_forward_key(event):
+            self._normal("/")
+
+        @kb.add("?", filter=normal_filter, eager=True)
+        def search_backward_key(event):
+            self._normal("?")
+
         @kb.add("<any>", filter=normal_filter)
         def normal_any(event):
             key = event.data
-            if len(key) == 1 and key not in ("v", "V"):
+            if len(key) == 1 and key not in ("v", "V", "n", "N", "/", "?"):
                 self._normal(key)
 
         visual_filter = Condition(
             lambda: self.mode in ("VISUAL", "VISUAL LINE")
         )
 
-        @kb.add("<any>", filter=visual_filter, eager=True)
+        @kb.add("<any>", filter=visual_filter)
         def visual_any(event):
-            key = event.data
-            if len(key) == 1:
-                self._visual(key)
+            key = event.key_sequence[0].key
+            if key == Keys.Escape or event.data == "\x1b":
+                self._set_mode("NORMAL")
+                return
+
+            movement = {
+                Keys.Left: "KEY_LEFT",
+                Keys.Right: "KEY_RIGHT",
+                Keys.Up: "KEY_UP",
+                Keys.Down: "KEY_DOWN",
+                Keys.Home: "KEY_HOME",
+                Keys.End: "KEY_END",
+            }.get(key)
+            if movement is not None:
+                self._visual(movement)
+                return
+
+            if len(event.data) == 1:
+                self._visual(event.data)
+
+        # Prevent prompt_toolkit's read-only incremental-search bindings from
+        # taking over these keys while a Visual selection is active.
+        @kb.add("n", filter=visual_filter, eager=True)
+        @kb.add("N", filter=visual_filter, eager=True)
+        @kb.add("/", filter=visual_filter, eager=True)
+        @kb.add("?", filter=visual_filter, eager=True)
+        def visual_search_keys(event):
+            self.message = "Press Esc, then / or ? to search"
 
         arrow_map = {
             "left": "KEY_LEFT",
@@ -1101,6 +1333,7 @@ class PyVim:
                         "NORMAL", "VISUAL", "VISUAL LINE"
                     )
                 ),
+                eager=True,
             )
             def arrows(event, _mapped=mapped):
                 if self.mode in ("VISUAL", "VISUAL LINE"):
@@ -1108,26 +1341,26 @@ class PyVim:
                 else:
                     self._normal(_mapped)
 
-        @kb.add("c-s")
+        @kb.add("c-s", eager=True)
         def save_shortcut(event):
             self._save()
 
-        @kb.add("c-z")
+        @kb.add("c-z", eager=True)
         def undo_shortcut(event):
             if self.mode in ("INSERT", "REPLACE"):
                 self._snapshot()
                 self._set_mode("NORMAL")
             self.undo()
 
-        @kb.add("c-y")
+        @kb.add("c-y", eager=True)
         def redo_shortcut(event):
             self.redo()
 
-        @kb.add("c-n")
+        @kb.add("c-n", eager=True)
         def next_buffer(event):
             self._switch_buffer(self.current_index + 1)
 
-        @kb.add("c-p")
+        @kb.add("c-p", eager=True)
         def previous_buffer(event):
             self._switch_buffer(self.current_index - 1)
 
@@ -1157,6 +1390,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 Normal-mode keys:
   i/a/o/O       Enter Insert mode
+  R             Enter Replace mode (overwrite, Esc to return)
   h/j/k/l       Move cursor
   w/b/e         Word navigation
   0/^/$         Line navigation
@@ -1168,12 +1402,12 @@ Normal-mode keys:
   d/x           Cut/delete selection
   c             Cut selection and enter Insert mode
   :             Command line
-  /             Search
+  / ?           Search forward/backward
   n/N           Next/previous match
   Esc           Return to Normal mode
 
 Ex commands:
-  :w, :q, :wq, :q!, :e FILE, :bn, :bp, :ls, :buffer N
+  :w, :q, :wq, :q!, :x, :e FILE, :bn, :bp, :ls, :buffer N
   :set number, :set nonumber, :set wrap, :set nowrap
   :s/old/new/, :%s/old/new/g, :{line}, :help
 

@@ -2,7 +2,7 @@
 
 # Faa PyVim
 
-Modul Magisk / KernelSU / APatch untuk **PyVim v0.2.7**, editor teks modal
+Modul Magisk / KernelSU / APatch untuk **PyVim v0.2.8**, editor teks modal
 yang berjalan di terminal dan ditulis dengan Python.
 
 Python 3.14.7 (arm64) dan seluruh dependency sudah dibundel. Tidak perlu
@@ -35,10 +35,11 @@ utuh.
   tidak tersedia, register internal tetap bekerja.
 - **Bracketed paste**: paste multiline tidak menyalin indentasi baris
   sebelumnya, dan `CRLF`/`CR` dinormalkan menjadi `LF`.
-- **Replace mode**: `R` menimpa karakter di bawah kursor.
+- **Replace mode**: `R` menimpa karakter di bawah kursor; `Backspace`
+  mengembalikan karakter asli, dan `Delete`/`Tab`/paste bekerja.
 - **Undo/redo**: `u`, `Ctrl+Z`, `Ctrl+Y`.
 - **Multi-buffer**: `:bn`, `:bp`, `:ls`, `:buffer N`, `Ctrl+N`, `Ctrl+P`.
-- **Search**: `/`, lalu `n`/`N`.
+- **Search**: `/` maju, `?` mundur, lalu `n`/`N`.
 - **Substitute**: `:s/old/new/` dan `:%s/old/new/g`.
 - **Opsi tampilan**: `:set number`, `:set nonumber`, `:set wrap`,
   `:set nowrap`.
@@ -106,7 +107,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.7.zip
+build/faapyvim-v0.2.8.zip
 ```
 
 ZIP berisi `module.prop` di root (bukan di dalam folder bersarang), dan
@@ -177,13 +178,14 @@ pyvim --version
 | `x` | Hapus karakter |
 | `D` | Hapus sampai akhir baris |
 | `C` | Hapus sampai akhir baris lalu Insert |
-| `R` | Masuk Replace mode |
+| `R` | Masuk Replace mode (Backspace mengembalikan karakter asli) |
 | `u`, `Ctrl+Z` | Undo |
 | `Ctrl+Y` | Redo |
 | `p/P` | Paste register setelah/sebelum kursor |
 | `v/V` | Visual per karakter/baris |
 | `:` | Command line |
-| `/` | Search |
+| `/` | Search maju |
+| `?` | Search mundur |
 | `n/N` | Hasil berikutnya/sebelumnya |
 
 ### Visual mode
@@ -202,7 +204,8 @@ pyvim --version
 | --- | --- |
 | `:w`, `:w file` | Simpan |
 | `:q`, `:q!` | Keluar / keluar paksa |
-| `:wq`, `:x` | Simpan lalu keluar |
+| `:wq` | Simpan lalu keluar |
+| `:x` | Simpan bila ada perubahan, lalu keluar |
 | `:e file` | Buka file |
 | `:bn`, `:bp` | Buffer berikutnya/sebelumnya |
 | `:ls`, `:buffer N` | Daftar/pilih buffer |
@@ -217,6 +220,22 @@ pyvim --version
 Saat menyimpan, PyVim menormalkan `CRLF` dan `CR` menjadi `LF`, lalu menulis
 byte UTF-8 mentah tanpa konversi newline dari OS. File yang dibuka dengan CRLF
 akan tersimpan sebagai LF.
+
+## Perubahan 0.2.8
+
+Rilis ini berfokus pada perbaikan bug:
+
+- Replace mode: `Backspace` mengembalikan karakter yang ditimpa; `Delete`,
+  `Tab`, tombol panah, dan paste multiline bekerja; `Esc` menyimpan sesi
+  replace ke undo.
+- Reverse search: `?` mencari mundur, dan `n`/`N` mengikuti arah pencarian.
+- `$` menempatkan kursor di karakter terakhir baris, jadi `x` tidak lagi
+  menggabungkan baris.
+- Paste baris (linewise) menempatkan kursor di awal blok yang ditempel.
+- Pindah buffer menyimpan perubahan yang belum di-snapshot ke undo.
+- `:x` hanya menulis file bila ada perubahan; `:wq` tetap selalu menulis.
+- `Ctrl+C` di visual mode menyalin selection, bukan keluar dari editor.
+- `:s` dan `:%s` sekarang tercatat di undo.
 
 ## Lisensi
 

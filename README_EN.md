@@ -2,7 +2,7 @@
 
 # Faa PyVim
 
-Magisk / KernelSU / APatch module for **PyVim v0.2.7**, a terminal-native
+Magisk / KernelSU / APatch module for **PyVim v0.2.8**, a terminal-native
 modal text editor written in Python.
 
 Python 3.14.7 (arm64) and all dependencies are bundled. You do not need a
@@ -35,10 +35,11 @@ left untouched.
   is unavailable, the internal register still works.
 - **Bracketed paste**: pasted multiline text does not copy the previous line's
   indentation, and `CRLF`/`CR` are normalized to `LF`.
-- **Replace mode**: `R` overwrites characters under the cursor.
+- **Replace mode**: `R` overwrites characters under the cursor;
+  `Backspace` restores the original character, and `Delete`/`Tab`/paste work.
 - **Undo/redo**: `u`, `Ctrl+Z`, `Ctrl+Y`.
 - **Multiple buffers**: `:bn`, `:bp`, `:ls`, `:buffer N`, `Ctrl+N`, `Ctrl+P`.
-- **Search**: `/`, then `n`/`N`.
+- **Search**: `/` forward, `?` backward, then `n`/`N`.
 - **Substitute**: `:s/old/new/` and `:%s/old/new/g`.
 - **View options**: `:set number`, `:set nonumber`, `:set wrap`,
   `:set nowrap`.
@@ -105,7 +106,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.7.zip
+build/faapyvim-v0.2.8.zip
 ```
 
 The ZIP contains `module.prop` at its root (not inside a nested folder), and
@@ -175,13 +176,14 @@ pyvim --version
 | `x` | Delete character |
 | `D` | Delete to end of line |
 | `C` | Delete to end of line, then Insert |
-| `R` | Enter Replace mode |
+| `R` | Enter Replace mode (Backspace restores the original character) |
 | `u`, `Ctrl+Z` | Undo |
 | `Ctrl+Y` | Redo |
 | `p/P` | Paste register after/before cursor |
 | `v/V` | Visual character/line |
 | `:` | Command line |
-| `/` | Search |
+| `/` | Search forward |
+| `?` | Search backward |
 | `n/N` | Next/previous match |
 
 ### Visual mode
@@ -200,7 +202,8 @@ pyvim --version
 | --- | --- |
 | `:w`, `:w file` | Write |
 | `:q`, `:q!` | Quit / force quit |
-| `:wq`, `:x` | Write and quit |
+| `:wq` | Write and quit |
+| `:x` | Write if modified, then quit |
 | `:e file` | Open file |
 | `:bn`, `:bp` | Next/previous buffer |
 | `:ls`, `:buffer N` | List/select buffer |
@@ -214,6 +217,23 @@ pyvim --version
 
 On save, PyVim normalizes `CRLF` and `CR` to `LF`, then writes raw UTF-8 bytes
 without any OS newline translation. Files opened with CRLF are saved as LF.
+
+## What's new in 0.2.8
+
+This release focuses on bug fixes:
+
+- Replace mode: `Backspace` restores overwritten characters; `Delete`, `Tab`,
+  arrow keys, and multiline paste work; `Esc` records the replace session in
+  undo history.
+- Reverse search: `?` searches backward, and `n`/`N` follow the search
+  direction.
+- `$` puts the cursor on the last character of the line, so `x` no longer
+  joins lines.
+- Linewise paste puts the cursor at the start of the pasted block.
+- Switching buffers snapshots pending edits before switching.
+- `:x` only writes the file when it is modified; `:wq` always writes.
+- `Ctrl+C` in Visual mode copies the selection instead of quitting.
+- `:s` and `:%s` are now recorded in undo history.
 
 ## License
 
