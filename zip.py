@@ -46,6 +46,7 @@ REQUIRED = [
     "system/etc/pyvim/vendor/prompt_toolkit/__init__.py",
     "system/etc/pyvim/vendor/pygments/__init__.py",
     "system/etc/pyvim/vendor/wcwidth/__init__.py",
+    "system/etc/pyvim/vendor/pyperclip/__init__.py",
     "system/etc/pyvim/runtime/LICENSE-Magisk-Python.txt",
     "system/etc/pyvim/runtime/NOTICE.txt",
     RUNTIME_BIN,
@@ -66,12 +67,13 @@ EXECUTABLES = {
     *[f"system/bin/{name}" for name in COMMANDS],
 }
 
-EXCLUDE_DIRS = {".git", ".github", "build", "__pycache__", ".idea", ".vscode"}
+EXCLUDE_DIRS = {".git", ".github", "build", "__pycache__", ".idea", ".vscode", "DOCS"}
 EXCLUDE_FILES = {
     ".DS_Store",
     "Thumbs.db",
     ".gitignore",
     ".gitattributes",
+    ".nojekyll",
     "README.md",
     "README_EN.md",
     "requirements-vendor.txt",

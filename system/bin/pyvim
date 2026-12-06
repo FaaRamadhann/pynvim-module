@@ -31,7 +31,7 @@ if [ ! -f "$PYVIM_HOME/launcher.py" ] || [ ! -f "$PYVIM_HOME/pyvim.py" ]; then
     exit 127
 fi
 
-for dep in prompt_toolkit pygments wcwidth; do
+for dep in prompt_toolkit pygments wcwidth pyperclip; do
     if [ ! -d "$PYVIM_HOME/vendor/$dep" ]; then
         echo "[PyVim] ERROR: dependency bundled '$dep' tidak ditemukan." >&2
         echo "[PyVim] Reinstall modul Faa PyVim." >&2
