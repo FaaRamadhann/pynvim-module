@@ -118,6 +118,24 @@ def check_lf(path: pathlib.Path) -> None:
         sys.exit(f"File shell/script memakai CRLF, harus LF: {path}")
 
 
+def check_pyvim_version(module_dir: pathlib.Path) -> None:
+    module_version = read_version(module_dir)
+    source = module_dir / "system" / "etc" / "pyvim" / "pyvim.py"
+    match = re.search(
+        r'^VERSION\s*=\s*["\']([^"\']+)["\']',
+        source.read_text(encoding="utf-8"),
+        re.M,
+    )
+    if not match:
+        sys.exit("VERSION tidak ditemukan di system/etc/pyvim/pyvim.py")
+    source_version = match.group(1)
+    if source_version != module_version:
+        sys.exit(
+            "Versi tidak cocok: module.prop "
+            f"{module_version} != pyvim.py {source_version}"
+        )
+
+
 def check_vendor_versions(module_dir: pathlib.Path) -> None:
     req = module_dir / "requirements-vendor.txt"
     if not req.is_file():
@@ -176,6 +194,7 @@ def validate_tree(module_dir: pathlib.Path) -> None:
         check_lf(module_dir / name)
 
     check_vendor_versions(module_dir)
+    check_pyvim_version(module_dir)
 
     for path in module_dir.rglob("*"):
         rel_path = path.relative_to(module_dir)

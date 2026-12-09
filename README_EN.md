@@ -2,7 +2,7 @@
 
 # Faa PyVim
 
-Magisk / KernelSU / APatch module for **PyVim v0.2.8**, a terminal-native
+Magisk / KernelSU / APatch module for **PyVim v0.4.0**, a terminal-native
 modal text editor written in Python.
 
 Python 3.14.7 (arm64) and all dependencies are bundled. You do not need a
@@ -26,25 +26,37 @@ left untouched.
 
 - **Full modal set**: `NORMAL`, `INSERT`, `REPLACE`, `VISUAL`, and
   `VISUAL LINE`.
-- **Modal navigation**: `h/j/k/l`, `w/b/e`, `0/^/$`, `G`, and arrow keys.
-- **Editing**: `i`, `a`, `I`, `A`, `o`, `O`, `x`, `D`, `C`, and `R`.
+- **Modal navigation**: `h/j/k/l`, `w/b/e`, `0/^/$`, `gg`/`G`, `Enter`, arrow
+  keys, and counts such as `3w`, `2j`, or `3G`.
+- **Editing**: `i`, `a`, `I`, `A`, `o`, `O`, `x`, `X`, `s`, `S`, `D`, `C`,
+  `J`, `~`, `r{char}`, and `R`.
+- **Vim operators**: `d`, `y`, `c`, `>`, `<` with motions (`dw`, `d$`, `dd`,
+  `yy`, `cc`, `dgg`, `>j`, `<<`, and more).
+- **Indentation**: `>>`/`<<`, `>`/`<` in Visual, `Tab`/`Shift+Tab` in
+  Insert/Replace, `autoindent` on `Enter`, plus `tabstop`, `shiftwidth`, and
+  `expandtab` options.
 - **Visual selection**: `v` (character) and `V` (line), then `y` to copy,
-  `d`/`x` to cut, or `c` to cut and enter Insert mode.
+  `d`/`x` to cut, `c` to cut and enter Insert, `p` to paste over the
+  selection, `o` to swap ends, and `>`/`<`/`J`/`~`.
 - **Registers + clipboard**: `p`/`P` paste the register. On copy, PyVim also
   tries to send the text to the system clipboard through `pyperclip`; if that
   is unavailable, the internal register still works.
 - **Bracketed paste**: pasted multiline text does not copy the previous line's
-  indentation, and `CRLF`/`CR` are normalized to `LF`.
+  indentation, `CRLF`/`CR` are normalized to `LF`, and auto-indent no longer
+  stacks when pasting.
 - **Replace mode**: `R` overwrites characters under the cursor;
   `Backspace` restores the original character, and `Delete`/`Tab`/paste work.
-- **Undo/redo**: `u`, `Ctrl+Z`, `Ctrl+Y`.
+- **Undo/redo**: `u`, `Ctrl+Z`, `Ctrl+Y`, with count support.
 - **Multiple buffers**: `:bn`, `:bp`, `:ls`, `:buffer N`, `Ctrl+N`, `Ctrl+P`.
-- **Search**: `/` forward, `?` backward, then `n`/`N`.
-- **Substitute**: `:s/old/new/` and `:%s/old/new/g`.
-- **View options**: `:set number`, `:set nonumber`, `:set wrap`,
-  `:set nowrap`.
-- **Goto line**: `:{number}`.
-- **Always save LF**: `CRLF`/`CR` are normalized when writing a file.
+- **Search**: `/` forward, `?` backward, `*`/`#` for the word under the cursor,
+  `n`/`N`, and `ignorecase`.
+- **Substitute**: `:s/old/new/` and `:%s/old/new/g`, including `ignorecase`.
+- **Options**: `:set number`, `:set wrap`, `:set tabstop=8`,
+  `:set shiftwidth=4`, `:set expandtab`, `:set autoindent`,
+  `:set ignorecase`, `:set all`, and their `no...` forms.
+- **Goto line**: `:{number}`, `gg`, `G`, or `{count}G`.
+- **Always save LF**: `CRLF`/`CR` are normalized when writing, and non-empty
+  files always end with one newline.
 - **CLI**: `--clean`, `--cmd`, plus compatibility flags `--noplugin`,
   `--config PATH`, and `-u FILE` (configuration loading is not implemented).
 
@@ -106,7 +118,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.8.zip
+build/faapyvim-v0.4.0.zip
 ```
 
 The ZIP contains `module.prop` at its root (not inside a nested folder), and
@@ -171,11 +183,18 @@ pyvim --version
 | `h/j/k/l`, arrows | Move cursor |
 | `w/b/e` | Word navigation |
 | `0/^/$` | Line start / first non-blank / line end |
-| `G` | Last line |
-| `i/a/I/A/o/O` | Enter Insert mode |
-| `x` | Delete character |
-| `D` | Delete to end of line |
-| `C` | Delete to end of line, then Insert |
+| `gg`, `G` | First / last line (`3G` goes to line 3) |
+| `{count}` + motion | Repeat a motion, e.g. `3w`, `2j`, `5l` |
+| `Enter` | Move down one line |
+| `i/a/I/A/o/O` | Enter Insert mode (`o`/`O` auto-indent) |
+| `x/X` | Delete character forward/backward |
+| `s/S` | Delete character/line, then Insert |
+| `D/C` | Delete to end of line / then Insert |
+| `d/y/c` + motion | Delete/yank/change (`dw`, `d$`, `dd`, `yy`, `cc`, `dgg`) |
+| `>`, `<` | Indent/outdent (`>>`, `<<`, `>j`, `<k`) |
+| `J` | Join lines |
+| `~` | Toggle character case |
+| `r{char}` | Replace character without entering Insert |
 | `R` | Enter Replace mode (Backspace restores the original character) |
 | `u`, `Ctrl+Z` | Undo |
 | `Ctrl+Y` | Redo |
@@ -184,7 +203,19 @@ pyvim --version
 | `:` | Command line |
 | `/` | Search forward |
 | `?` | Search backward |
+| `*`/`#` | Search the word under the cursor forward/backward |
 | `n/N` | Next/previous match |
+
+### Insert/Replace mode
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Insert tab/spaces according to `tabstop` and `expandtab` |
+| `Shift+Tab` | Outdent the current line |
+| `Enter` | New line with auto-indent |
+| `Ctrl+S` | Save |
+| `Ctrl+N`/`Ctrl+P` | Next/previous buffer |
+| Paste | Pasted indentation does not stack |
 
 ### Visual mode
 
@@ -193,8 +224,13 @@ pyvim --version
 | `y`, `Ctrl+C` | Copy selection to register + system clipboard |
 | `d/x` | Cut selection |
 | `c` | Cut selection and enter Insert |
+| `p/P` | Replace selection with the register |
 | `v` | Toggle visual character ↔ visual line |
-| `h/j/k/l`, `w/b/e`, `0/$`, `G` | Extend selection |
+| `o` | Swap selection ends |
+| `>`, `<` | Indent/outdent selected lines |
+| `J` | Join selected lines |
+| `~` | Toggle case of the selection |
+| `h/j/k/l`, `w/b/e`, `0/$`, `G` | Extend selection (with counts) |
 
 ### Ex commands
 
@@ -209,6 +245,12 @@ pyvim --version
 | `:ls`, `:buffer N` | List/select buffer |
 | `:set number`, `:set nonumber` | Show/hide line numbers |
 | `:set wrap`, `:set nowrap` | Enable/disable wrapping |
+| `:set tabstop=8` | Tab width |
+| `:set shiftwidth=4` | Indent width |
+| `:set expandtab`, `:set noexpandtab` | Spaces instead of tabs / real tabs |
+| `:set autoindent`, `:set noautoindent` | Auto-indent on Enter |
+| `:set ignorecase`, `:set noignorecase` | Case-insensitive search |
+| `:set all` | Show every option |
 | `:s/old/new/`, `:%s/old/new/g` | Substitute |
 | `:{number}` | Jump to line |
 | `:help` | Short help |
@@ -216,24 +258,34 @@ pyvim --version
 ## Line endings
 
 On save, PyVim normalizes `CRLF` and `CR` to `LF`, then writes raw UTF-8 bytes
-without any OS newline translation. Files opened with CRLF are saved as LF.
+without any OS newline translation. Non-empty files always end with one
+newline, while a file containing only an empty line (`"\n"`) keeps that byte.
 
-## What's new in 0.2.8
+## What's new in 0.4.0
 
-This release focuses on bug fixes:
+This release brings much fuller Vim-style editing:
 
-- Replace mode: `Backspace` restores overwritten characters; `Delete`, `Tab`,
-  arrow keys, and multiline paste work; `Esc` records the replace session in
-  undo history.
-- Reverse search: `?` searches backward, and `n`/`N` follow the search
-  direction.
-- `$` puts the cursor on the last character of the line, so `x` no longer
-  joins lines.
-- Linewise paste puts the cursor at the start of the pasted block.
-- Switching buffers snapshots pending edits before switching.
-- `:x` only writes the file when it is modified; `:wq` always writes.
-- `Ctrl+C` in Visual mode copies the selection instead of quitting.
-- `:s` and `:%s` are now recorded in undo history.
+- **Operators + motions**: `d`, `y`, `c`, `>`, `<` support `dw`, `d$`, `dd`,
+  `yy`, `cc`, `dgg`, `yG`, `>j`, `<<`, and other linewise combinations.
+- **Counts**: `3w`, `2j`, `d2w`, `2dd`, `3G`, `5x`, `3~`, `2p`, and counts in
+  Visual mode.
+- **Navigation**: `gg`/`G`, `Enter`, plus fixes for `w`/`b`/`e` and `$`.
+- **New editing keys**: `X`, `s`, `S`, `Y`, `J`, `~`, `r{char}`, and
+  `r<Enter>`.
+- **Indentation**: `>>`/`<<`, Visual indent, `Tab`/`Shift+Tab`, and
+  `autoindent` on `Enter`.
+- **`:set` options**: `tabstop`, `shiftwidth`, `expandtab`, `autoindent`,
+  `ignorecase`, `number`, `wrap`, `:set all`, and their `no...` forms.
+- **Search**: `*`/`#` for the word under the cursor and `ignorecase` support in
+  search and `:s`.
+- **Visual mode**: `o` swaps selection ends, `p` replaces the selection with
+  the register, plus `>`, `<`, `J`, and `~`.
+- **Saving**: non-empty files always get one final newline; an empty buffer
+  loaded from a `"\n"` file is not turned into a zero-byte file.
+- **Paste + auto-indent**: pasted indentation no longer stacks (the 0.4.0
+  fix).
+- Bug fixes: deleting the last line, linewise paste, character replace, undo
+  for `c`/`s`, and cursor placement after deleting the last character.
 
 ## License
 

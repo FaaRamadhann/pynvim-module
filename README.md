@@ -2,7 +2,7 @@
 
 # Faa PyVim
 
-Modul Magisk / KernelSU / APatch untuk **PyVim v0.2.8**, editor teks modal
+Modul Magisk / KernelSU / APatch untuk **PyVim v0.4.0**, editor teks modal
 yang berjalan di terminal dan ditulis dengan Python.
 
 Python 3.14.7 (arm64) dan seluruh dependency sudah dibundel. Tidak perlu
@@ -26,25 +26,38 @@ utuh.
 
 - **Mode lengkap**: `NORMAL`, `INSERT`, `REPLACE`, `VISUAL`, dan
   `VISUAL LINE`.
-- **Navigasi modal**: `h/j/k/l`, `w/b/e`, `0/^/$`, `G`, dan tombol panah.
-- **Editing**: `i`, `a`, `I`, `A`, `o`, `O`, `x`, `D`, `C`, dan `R`.
+- **Navigasi modal**: `h/j/k/l`, `w/b/e`, `0/^/$`, `gg`/`G`, `Enter`, tombol
+  panah, dan count seperti `3w`, `2j`, atau `3G`.
+- **Editing**: `i`, `a`, `I`, `A`, `o`, `O`, `x`, `X`, `s`, `S`, `D`, `C`,
+  `J`, `~`, `r{karakter}`, dan `R`.
+- **Operator Vim**: `d`, `y`, `c`, `>`, `<` dengan motion (`dw`, `d$`, `dd`,
+  `yy`, `cc`, `dgg`, `>j`, `<<`, dan sejenisnya).
+- **Indentasi**: `>>`/`<<`, `>`/`<` di Visual, `Tab`/`Shift+Tab` di
+  Insert/Replace, `autoindent` saat `Enter`, serta opsi `tabstop`,
+  `shiftwidth`, dan `expandtab`.
 - **Visual selection**: `v` (per karakter) dan `V` (per baris), lalu `y`
-  untuk copy, `d`/`x` untuk cut, atau `c` untuk cut + masuk Insert.
+  untuk copy, `d`/`x` untuk cut, `c` untuk cut + masuk Insert, `p` untuk
+  menempel, `o` untuk menukar ujung selection, serta `>`/`<`/`J`/`~`.
 - **Register + clipboard**: `p`/`P` menempel isi register. Saat copy, PyVim
   juga mencoba mengirim teks ke clipboard sistem lewat `pyperclip`; kalau
   tidak tersedia, register internal tetap bekerja.
 - **Bracketed paste**: paste multiline tidak menyalin indentasi baris
-  sebelumnya, dan `CRLF`/`CR` dinormalkan menjadi `LF`.
+  sebelumnya, `CRLF`/`CR` dinormalkan menjadi `LF`, dan indentasi otomatis
+  tidak menumpuk saat paste.
 - **Replace mode**: `R` menimpa karakter di bawah kursor; `Backspace`
   mengembalikan karakter asli, dan `Delete`/`Tab`/paste bekerja.
-- **Undo/redo**: `u`, `Ctrl+Z`, `Ctrl+Y`.
+- **Undo/redo**: `u`, `Ctrl+Z`, `Ctrl+Y`, dengan dukungan count.
 - **Multi-buffer**: `:bn`, `:bp`, `:ls`, `:buffer N`, `Ctrl+N`, `Ctrl+P`.
-- **Search**: `/` maju, `?` mundur, lalu `n`/`N`.
-- **Substitute**: `:s/old/new/` dan `:%s/old/new/g`.
-- **Opsi tampilan**: `:set number`, `:set nonumber`, `:set wrap`,
-  `:set nowrap`.
-- **Lompat baris**: `:{nomor}`.
-- **Simpan selalu LF**: `CRLF`/`CR` dinormalkan saat menulis file.
+- **Search**: `/` maju, `?` mundur, `*`/`#` kata di bawah kursor, `n`/`N`,
+  serta `ignorecase`.
+- **Substitute**: `:s/old/new/` dan `:%s/old/new/g`, termasuk mode
+  `ignorecase`.
+- **Opsi**: `:set number`, `:set wrap`, `:set tabstop=8`,
+  `:set shiftwidth=4`, `:set expandtab`, `:set autoindent`,
+  `:set ignorecase`, `:set all`, dan pasangan `no...`-nya.
+- **Lompat baris**: `:{nomor}`, `gg`, `G`, atau `{count}G`.
+- **Simpan selalu LF**: `CRLF`/`CR` dinormalkan saat menulis file, dan file
+  non-kosong selalu diakhiri satu newline.
 - **CLI**: `--clean`, `--cmd`, serta opsi kompatibilitas `--noplugin`,
   `--config PATH`, dan `-u FILE` (pemuatan konfigurasi belum diimplementasikan).
 
@@ -107,7 +120,7 @@ python zip.py
 Output:
 
 ```text
-build/faapyvim-v0.2.8.zip
+build/faapyvim-v0.4.0.zip
 ```
 
 ZIP berisi `module.prop` di root (bukan di dalam folder bersarang), dan
@@ -173,11 +186,18 @@ pyvim --version
 | `h/j/k/l`, panah | Gerak kursor |
 | `w/b/e` | Navigasi per kata |
 | `0/^/$` | Awal baris / karakter non-spasi pertama / akhir baris |
-| `G` | Baris terakhir |
-| `i/a/I/A/o/O` | Masuk Insert mode |
-| `x` | Hapus karakter |
-| `D` | Hapus sampai akhir baris |
-| `C` | Hapus sampai akhir baris lalu Insert |
+| `gg`, `G` | Baris pertama / terakhir (`3G` ke baris 3) |
+| `{count}` + motion | Ulangi gerakan, mis. `3w`, `2j`, `5l` |
+| `Enter` | Turun ke baris berikutnya |
+| `i/a/I/A/o/O` | Masuk Insert mode (`o`/`O` dengan auto-indent) |
+| `x/X` | Hapus karakter ke depan/belakang |
+| `s/S` | Hapus karakter/baris lalu Insert |
+| `D/C` | Hapus sampai akhir baris / lalu Insert |
+| `d/y/c` + motion | Delete/yank/change (`dw`, `d$`, `dd`, `yy`, `cc`, `dgg`) |
+| `>`, `<` | Indent/outdent (`>>`, `<<`, `>j`, `<k`) |
+| `J` | Gabung baris |
+| `~` | Toggle besar/kecil karakter |
+| `r{char}` | Ganti karakter tanpa masuk Insert |
 | `R` | Masuk Replace mode (Backspace mengembalikan karakter asli) |
 | `u`, `Ctrl+Z` | Undo |
 | `Ctrl+Y` | Redo |
@@ -186,7 +206,19 @@ pyvim --version
 | `:` | Command line |
 | `/` | Search maju |
 | `?` | Search mundur |
+| `*`/`#` | Cari kata di bawah kursor maju/mundur |
 | `n/N` | Hasil berikutnya/sebelumnya |
+
+### Insert/Replace mode
+
+| Tombol | Fungsi |
+| --- | --- |
+| `Tab` | Sisipkan tab/spasi sesuai `tabstop` dan `expandtab` |
+| `Shift+Tab` | Outdent baris saat ini |
+| `Enter` | Baris baru dengan auto-indent |
+| `Ctrl+S` | Simpan |
+| `Ctrl+N`/`Ctrl+P` | Buffer berikutnya/sebelumnya |
+| Paste | Indentasi hasil paste tidak menumpuk |
 
 ### Visual mode
 
@@ -195,8 +227,13 @@ pyvim --version
 | `y`, `Ctrl+C` | Copy selection ke register + clipboard sistem |
 | `d/x` | Cut selection |
 | `c` | Cut selection lalu masuk Insert |
+| `p/P` | Ganti selection dengan isi register |
 | `v` | Ganti Visual karakter ↔ Visual baris |
-| `h/j/k/l`, `w/b/e`, `0/$`, `G` | Perluas selection |
+| `o` | Tukar ujung selection |
+| `>`, `<` | Indent/outdent baris yang dipilih |
+| `J` | Gabung baris yang dipilih |
+| `~` | Toggle besar/kecil karakter yang dipilih |
+| `h/j/k/l`, `w/b/e`, `0/$`, `G` | Perluas selection (dengan count) |
 
 ### Ex commands
 
@@ -211,6 +248,12 @@ pyvim --version
 | `:ls`, `:buffer N` | Daftar/pilih buffer |
 | `:set number`, `:set nonumber` | Tampilkan/sembunyikan nomor baris |
 | `:set wrap`, `:set nowrap` | Aktifkan/nonaktifkan wrap |
+| `:set tabstop=8` | Lebar tab |
+| `:set shiftwidth=4` | Lebar indentasi |
+| `:set expandtab`, `:set noexpandtab` | Tab menjadi spasi / tab asli |
+| `:set autoindent`, `:set noautoindent` | Auto-indent saat Enter |
+| `:set ignorecase`, `:set noignorecase` | Pencarian tidak peka huruf besar/kecil |
+| `:set all` | Tampilkan semua opsi |
 | `:s/old/new/`, `:%s/old/new/g` | Substitute |
 | `:{nomor}` | Lompat ke baris |
 | `:help` | Bantuan singkat |
@@ -218,24 +261,35 @@ pyvim --version
 ## Line ending
 
 Saat menyimpan, PyVim menormalkan `CRLF` dan `CR` menjadi `LF`, lalu menulis
-byte UTF-8 mentah tanpa konversi newline dari OS. File yang dibuka dengan CRLF
-akan tersimpan sebagai LF.
+byte UTF-8 mentah tanpa konversi newline dari OS. File non-kosong selalu
+diakhiri satu newline, sedangkan file yang isinya hanya satu baris kosong
+(`"\n"`) tetap dipertahankan.
 
-## Perubahan 0.2.8
+## Perubahan 0.4.0
 
-Rilis ini berfokus pada perbaikan bug:
+Rilis ini membawa editing ala Vim yang jauh lebih lengkap:
 
-- Replace mode: `Backspace` mengembalikan karakter yang ditimpa; `Delete`,
-  `Tab`, tombol panah, dan paste multiline bekerja; `Esc` menyimpan sesi
-  replace ke undo.
-- Reverse search: `?` mencari mundur, dan `n`/`N` mengikuti arah pencarian.
-- `$` menempatkan kursor di karakter terakhir baris, jadi `x` tidak lagi
-  menggabungkan baris.
-- Paste baris (linewise) menempatkan kursor di awal blok yang ditempel.
-- Pindah buffer menyimpan perubahan yang belum di-snapshot ke undo.
-- `:x` hanya menulis file bila ada perubahan; `:wq` tetap selalu menulis.
-- `Ctrl+C` di visual mode menyalin selection, bukan keluar dari editor.
-- `:s` dan `:%s` sekarang tercatat di undo.
+- **Operator + motion**: `d`, `y`, `c`, `>`, `<` mendukung `dw`, `d$`, `dd`,
+  `yy`, `cc`, `dgg`, `yG`, `>j`, `<<`, dan kombinasi linewise lainnya.
+- **Count**: `3w`, `2j`, `d2w`, `2dd`, `3G`, `5x`, `3~`, `2p`, dan count pada
+  mode Visual.
+- **Navigasi**: `gg`/`G`, `Enter`, serta perbaikan gerak `w`/`b`/`e` dan `$`.
+- **Editing baru**: `X`, `s`, `S`, `Y`, `J`, `~`, `r{karakter}`, dan
+  `r<Enter>`.
+- **Indentasi**: `>>`/`<<`, indent di Visual, `Tab`/`Shift+Tab`, dan
+  `autoindent` saat `Enter`.
+- **Opsi `:set`**: `tabstop`, `shiftwidth`, `expandtab`, `autoindent`,
+  `ignorecase`, `number`, `wrap`, `:set all`, serta bentuk `no...`.
+- **Pencarian**: `*`/`#` untuk kata di bawah kursor dan dukungan
+  `ignorecase` pada pencarian serta `:s`.
+- **Visual mode**: `o` menukar ujung selection, `p` mengganti selection
+  dengan register, serta `>`, `<`, `J`, dan `~`.
+- **Penyimpanan**: file non-kosong selalu ditulis dengan satu newline akhir;
+  buffer kosong dari file `"\n"` tidak berubah menjadi kosong.
+- **Paste + auto-indent**: indentasi hasil paste tidak lagi menumpuk
+  (perbaikan khusus 0.4.0).
+- Perbaikan bug: delete baris terakhir, paste linewise, replace karakter,
+  undo untuk `c`/`s`, dan cursor setelah menghapus karakter terakhir.
 
 ## Lisensi
 

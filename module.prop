@@ -1,6 +1,6 @@
 id=faapyvim
 name=Faa PyVim
-version=0.2.8
-versionCode=8
+version=0.4.0
+versionCode=11
 author=Faa Ramadhan
-description=PyVim 0.2.8, editor teks modal terminal (visual mode, register + clipboard, replace mode, reverse search, multi-buffer). Python 3.14.7 arm64 dan dependency sudah dibundel; tidak perlu modul Python terpisah.
+description=PyVim 0.4.0, editor teks modal terminal (operator d/y/c, count, indent, replace, search, visual, multi-buffer, opsi :set). Python 3.14.7 arm64 dan dependency sudah dibundel; tidak perlu modul Python terpisah.

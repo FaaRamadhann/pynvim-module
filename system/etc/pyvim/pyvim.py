@@ -6,7 +6,6 @@ PyVim - a single-file, terminal-native modal text editor.
 
 Requirements:
     python -m pip install prompt_toolkit pygments
-    # optional: python -m pip install pyperclip  (system clipboard sync)
 
 Run:
     python pyvim.py [FILE ...]
@@ -16,6 +15,8 @@ Run:
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextvars
 import re
 import sys
 from dataclasses import dataclass
@@ -28,12 +29,13 @@ try:
     from prompt_toolkit.document import Document
     from prompt_toolkit.enums import EditingMode
     from prompt_toolkit.filters import Condition
-    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.key_binding import KeyBindings, KeyPress
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.layout import Layout
     from prompt_toolkit.layout.containers import HSplit, Window
     from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
     from prompt_toolkit.layout.margins import Margin, NumberedMargin
+    from prompt_toolkit.layout.processors import TabsProcessor
     from prompt_toolkit.lexers import PygmentsLexer
     from prompt_toolkit.selection import SelectionState, SelectionType
     from prompt_toolkit.styles import Style
@@ -48,7 +50,19 @@ except ImportError:
 
 
 APP_NAME = "PyVim"
-VERSION = "0.2.8"
+VERSION = "0.4.0"
+
+# A terminal that does not support bracketed paste delivers pasted text as a
+# burst of ordinary key presses. Grouping a burst this large into one paste is
+# safe: no human types this many keys between two reads, while pasting a block
+# of code easily produces it. Smaller bursts stay untouched so fast normal-mode
+# commands keep working.
+PASTE_BURST_MIN_KEYS = 8
+
+# Raw input is held for this many seconds so a paste split across several
+# reads can be joined before keys are dispatched. Typing is much slower than
+# this, so normal key presses still run as commands.
+PASTE_BURST_SETTLE = 0.03
 
 
 class PromptMargin(Margin):
@@ -72,6 +86,9 @@ class FileBuffer:
     text_area: TextArea
     saved_text: str = ""
     name: str = "[No Name]"
+    # True when an empty buffer should be written as a single newline
+    # (for example a file that originally contained only "\n").
+    final_newline: bool = False
 
     @property
     def modified(self) -> bool:
@@ -100,6 +117,30 @@ class PyVim:
         self._register = ""
         self._register_linewise = False
         self._exit_requested = False
+        # Auto-indent inserted by Enter: (row, indent). On the first text
+        # insertion, if that text starts with whitespace (paste), the
+        # inherited indent is removed so indentation does not stack.
+        self._auto_indent_state: Optional[tuple[int, str]] = None
+
+        # Raw input accumulates here for a very short moment so a paste that
+        # arrives in several reads can be treated as one atomic paste.
+        self._pending_input_keys: list[KeyPress] = []
+        self._pending_flush_handle: Optional[asyncio.TimerHandle] = None
+
+        # Pending normal-mode input (counts, operators such as "d"/"y"/"c",
+        # and two-key commands such as "gg" and "r").
+        self._count = ""
+        self._pending: Optional[str] = None
+        self._pending_count = 1
+        self._pending_digits = ""
+
+        # Editing options.
+        self._tabstop = 4
+        self._shiftwidth = 4
+        self._expandtab = True
+        self._autoindent = True
+        self._ignorecase = False
+        self._wrap_lines = False
 
         self._show_line_numbers = True
 
@@ -131,17 +172,25 @@ class PyVim:
         path = Path(filename).expanduser() if filename else None
         text = ""
         name = str(path) if path is not None else "[No Name]"
+        final_newline = False
 
         if path is not None:
             try:
                 if path.exists():
                     if not path.is_file():
                         raise IsADirectoryError(f"{path} is a directory")
-                    text = (
+                    raw = (
                         path.read_text(encoding="utf-8", errors="replace")
                         .replace("\r\n", "\n")
                         .replace("\r", "\n")
                     )
+                    ended_with_newline = raw.endswith("\n")
+                    if ended_with_newline:
+                        raw = raw[:-1]
+                    text = raw
+                    # A file containing only "\n" is an empty line and must
+                    # keep that newline when it is written back.
+                    final_newline = ended_with_newline and raw == ""
             except OSError as exc:
                 raise SystemExit(f"PyVim: {exc}")
 
@@ -158,7 +207,20 @@ class PyVim:
             style="class:editor",
         )
 
-        entry = FileBuffer(path, area, text, name)
+        entry = FileBuffer(path, area, text, name, final_newline)
+        control = area.control
+        if control.input_processors is None:
+            control.input_processors = []
+        control.input_processors.append(
+            TabsProcessor(
+                tabstop=lambda: self._tabstop,
+                char1=" ",
+                char2=" ",
+            )
+        )
+        # Observe insertions so inherited auto-indent can be corrected when
+        # the user pastes a line that already carries its own indentation.
+        area.buffer.on_text_insert += self._handle_auto_indent_insert
         self.buffers.append(entry)
 
         key = id(entry)
@@ -208,7 +270,7 @@ class PyVim:
             content=self.current.text_area.control,
             left_margins=[NumberedMargin()] if self._show_line_numbers else [],
             style="class:editor",
-            wrap_lines=False,
+            wrap_lines=Condition(lambda: self._wrap_lines),
         )
 
         body = HSplit([
@@ -245,12 +307,20 @@ class PyVim:
         entry = self.current
         doc = entry.text_area.buffer.document
         row = doc.cursor_position_row + 1
-        col = doc.cursor_position_col + 1
+        col = len(doc.current_line_before_cursor.expandtabs(self._tabstop)) + 1
         total = max(1, len(entry.text_area.text.split("\n")))
         modified = " [+]" if entry.modified else ""
 
+        mode = self.mode
+        if self._count:
+            mode += f" {self._count}"
+        if self._pending:
+            mode += f" {self._pending}"
+        if self._pending_digits:
+            mode += self._pending_digits
+
         return [
-            ("class:status.mode", f" {self.mode} "),
+            ("class:status.mode", f" {mode} "),
             ("class:status", f" {entry.name}{modified} "),
             ("class:status", "   "),
             ("class:status", f" {row}:{col}  {total} lines "),
@@ -264,6 +334,12 @@ class PyVim:
     def _set_mode(self, mode: str) -> None:
         previous_mode = self.mode
         self.mode = mode
+
+        # Any half-typed normal-mode command is aborted by a mode change.
+        self._count = ""
+        self._pending = None
+        self._pending_count = 1
+        self._pending_digits = ""
 
         # Track the characters that Replace mode overwrote in this editing
         # session, so Backspace can restore them instead of leaving gaps.
@@ -386,6 +462,666 @@ class PyVim:
 
         self._replace_origin.clear()
 
+    # ------------------------------------------------------------------
+    # Indentation, tab stops and text-range helpers
+    # ------------------------------------------------------------------
+    def _line_count(self, text: str) -> int:
+        return text.count("\n") + 1
+
+    def _line_start_index(self, text: str, row: int) -> int:
+        if row <= 0:
+            return 0
+        position = 0
+        for _ in range(row):
+            newline = text.find("\n", position)
+            if newline < 0:
+                return len(text)
+            position = newline + 1
+        return position
+
+    def _row_bounds(self, text: str, row: int) -> tuple[int, int]:
+        start = self._line_start_index(text, row)
+        newline = text.find("\n", start)
+        end = len(text) if newline < 0 else newline
+        return start, end
+
+    def _goto_row(self, row: int, *, first_nonblank: bool = False) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        row = max(0, min(row, self._line_count(text) - 1))
+        start, end = self._row_bounds(text, row)
+        if first_nonblank:
+            line = text[start:end]
+            start += len(line) - len(line.lstrip())
+        buf.cursor_position = start
+        self.app.invalidate()
+
+    def _indent_unit(self) -> str:
+        return "\t" if not self._expandtab else " " * self._shiftwidth
+
+    def _display_col_of_cursor(self) -> int:
+        doc = self.current.text_area.buffer.document
+        return len(doc.current_line_before_cursor.expandtabs(self._tabstop))
+
+    def _insert_tab(self, *, replace: bool = False) -> None:
+        chunk = (
+            " " * (self._tabstop - (self._display_col_of_cursor() % self._tabstop))
+            if self._expandtab
+            else "\t"
+        )
+        buf = self.current.text_area.buffer
+        if replace:
+            for char in chunk:
+                self._replace_char_at_cursor(char)
+        else:
+            buf.insert_text(chunk)
+        # Do not snapshot here: Insert mode is committed as one undo step
+        # when it ends, so Tab/Enter do not split an editing session.
+        self.app.invalidate()
+
+    def _insert_newline(self) -> None:
+        buf = self.current.text_area.buffer
+        # Drop any pending correction from the previous line first.
+        self._auto_indent_state = None
+        indent = ""
+        if self._autoindent:
+            line = buf.document.current_line
+            match = re.match(r"[ \t]*", line)
+            if match:
+                indent = match.group(0)
+        buf.insert_text("\n" + indent)
+        if self.mode == "INSERT" and indent:
+            row = buf.document.cursor_position_row
+            self._auto_indent_state = (row, indent)
+        self.app.invalidate()
+
+    def _handle_auto_indent_insert(self, buf: Buffer) -> None:
+        """Remove Enter's inherited indent if typed/pasted text has its own.
+
+        This callback is the fallback for terminals that deliver input as
+        ordinary key events instead of a single BracketedPaste event. The
+        bracketed-paste path handles the same adjustment atomically in
+        ``_prepare_paste`` below.
+        """
+        state = self._auto_indent_state
+        if state is None:
+            return
+        if self.mode != "INSERT" or buf is not self.current.text_area.buffer:
+            self._auto_indent_state = None
+            return
+
+        row, inherited = state
+        self._auto_indent_state = None
+        if not inherited:
+            return
+
+        lines = buf.text.split("\n")
+        if not 0 <= row < len(lines):
+            return
+
+        line = lines[row]
+        if not line.startswith(inherited):
+            return
+
+        # Only remove the indent inserted by Enter. Keep the whitespace
+        # supplied by the user's input (or dedent a closing bracket).
+        supplied = line[len(inherited):]
+        if not supplied or not self._should_drop_inherited_indent(supplied):
+            return
+
+        lines[row] = supplied
+        self._set_buffer_text(
+            buf,
+            "\n".join(lines),
+            max(0, buf.cursor_position - len(inherited)),
+        )
+
+    @staticmethod
+    def _should_drop_inherited_indent(text: str) -> bool:
+        """True when incoming text carries (or removes) its own indentation.
+
+        Leading whitespace means the pasted line is already indented, while a
+        closing bracket at the start of the line belongs at the outer level.
+        """
+        if not text:
+            return False
+        return text[0].isspace() or text[0] in "}])"
+
+    def _prepare_paste(self, buf: Buffer, data: str) -> str:
+        """Normalize a paste and cancel only the pending Enter indentation.
+
+        Bracketed paste arrives as one atomic payload. Adjusting the pending
+        indentation before insertion avoids the text-insert callback changing
+        the buffer while the paste itself is being applied.
+        """
+        data = data.replace("\r\n", "\n").replace("\r", "\n")
+        state = self._auto_indent_state
+        self._auto_indent_state = None
+
+        if (
+            self.mode == "INSERT"
+            and buf is self.current.text_area.buffer
+            and state is not None
+            and data
+        ):
+            row, inherited = state
+            if inherited and self._should_drop_inherited_indent(data):
+                lines = buf.text.split("\n")
+                if 0 <= row < len(lines) and lines[row].startswith(inherited):
+                    lines[row] = lines[row][len(inherited):]
+                    cursor = max(0, buf.cursor_position - len(inherited))
+                    self._set_buffer_text(buf, "\n".join(lines), cursor)
+
+        return data
+
+    @staticmethod
+    def _key_is_paste_text(key_press: KeyPress) -> bool:
+        key = key_press.key
+        if key in (Keys.ControlM, Keys.ControlJ, Keys.ControlI):
+            return True
+        return isinstance(key, str) and len(key) == 1 and key.isprintable()
+
+    def _coalesce_paste_burst(self, keys: list[KeyPress]) -> list[KeyPress]:
+        """Turn a raw key burst into one BracketedPaste event.
+
+        Some terminals (notably pasting through ``adb shell`` into a chroot)
+        do not send bracketed-paste markers, so prompt_toolkit parses the
+        pasted block as individual key presses. In Normal mode the first
+        character would then be executed as a command, and in Insert mode
+        every newline would trigger auto-indent. Collapsing such a burst into
+        a paste event keeps the text intact.
+        """
+        if not keys:
+            return keys
+        if any(key_press.key == Keys.BracketedPaste for key_press in keys):
+            return keys
+
+        result: list[KeyPress] = []
+        run: list[KeyPress] = []
+
+        def flush_run() -> None:
+            if (
+                len(run) >= PASTE_BURST_MIN_KEYS
+                and not self._is_key_repeat(run)
+            ):
+                text = "".join(key_press.data for key_press in run)
+                result.append(KeyPress(Keys.BracketedPaste, data=text))
+            else:
+                result.extend(run)
+            run.clear()
+
+        for key_press in keys:
+            if self._key_is_paste_text(key_press):
+                run.append(key_press)
+            else:
+                flush_run()
+                result.append(key_press)
+        flush_run()
+        return result
+
+    @staticmethod
+    def _is_key_repeat(run: list[KeyPress]) -> bool:
+        """A held key emits the same character over and over (no newline)."""
+        if any(
+            key_press.key in (Keys.ControlM, Keys.ControlJ)
+            for key_press in run
+        ):
+            return False
+        return len({key_press.data for key_press in run}) == 1
+
+    def _install_paste_burst_detection(self) -> None:
+        """Debounce raw input and turn long bursts into one paste event."""
+        input_obj = self.app.input
+        if input_obj is None or getattr(input_obj, "_pyvim_paste_wrapped", False):
+            return
+
+        original_read_keys = input_obj.read_keys
+        original_flush_keys = getattr(input_obj, "flush_keys", None)
+
+        def read_keys() -> list[KeyPress]:
+            keys = original_read_keys()
+            if not keys:
+                return keys
+            self._pending_input_keys.extend(keys)
+            self._schedule_pending_input_flush()
+            return []
+
+        try:
+            input_obj.read_keys = read_keys
+            if original_flush_keys is not None:
+                def flush_keys() -> list[KeyPress]:
+                    keys = self._take_pending_input_keys()
+                    keys.extend(original_flush_keys())
+                    if not keys:
+                        return keys
+                    return self._coalesce_paste_burst(keys)
+
+                input_obj.flush_keys = flush_keys
+            input_obj._pyvim_paste_wrapped = True
+        except (AttributeError, TypeError):
+            # Some input implementations may forbid instance attributes; in
+            # that case the per-key auto-indent fallback still applies.
+            pass
+
+    def _schedule_pending_input_flush(self) -> None:
+        if self._pending_flush_handle is not None:
+            self._pending_flush_handle.cancel()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        context = contextvars.copy_context()
+        self._pending_flush_handle = loop.call_later(
+            PASTE_BURST_SETTLE,
+            context.run,
+            self._flush_pending_input,
+        )
+
+    def _take_pending_input_keys(self) -> list[KeyPress]:
+        if self._pending_flush_handle is not None:
+            self._pending_flush_handle.cancel()
+            self._pending_flush_handle = None
+        keys = self._pending_input_keys
+        self._pending_input_keys = []
+        return keys
+
+    def _flush_pending_input(self) -> None:
+        self._pending_flush_handle = None
+        keys = self._pending_input_keys
+        self._pending_input_keys = []
+        if not keys or not self.app.is_running:
+            return
+        keys = self._coalesce_paste_burst(keys)
+        processor = self.app.key_processor
+        processor.feed_multiple(keys)
+        processor.process_keys()
+
+    def _open_line(self, *, above: bool) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        doc = buf.document
+        line_start = doc.translate_row_col_to_index(doc.cursor_position_row, 0)
+        line_end = doc.translate_row_col_to_index(
+            doc.cursor_position_row, len(doc.current_line)
+        )
+
+        indent = ""
+        if self._autoindent:
+            match = re.match(r"[ \t]*", doc.current_line)
+            if match:
+                indent = match.group(0)
+
+        if above:
+            new_text = text[:line_start] + indent + "\n" + text[line_start:]
+            cursor = line_start + len(indent)
+        else:
+            new_text = text[:line_end] + "\n" + indent + text[line_end:]
+            cursor = line_end + 1 + len(indent)
+
+        self._set_buffer_text(buf, new_text, min(cursor, len(new_text)))
+        self._set_mode("INSERT")
+
+    def _outdent_current_line(self, *, replace: bool = False) -> None:
+        row = self.current.text_area.buffer.document.cursor_position_row
+        if replace:
+            self._replace_origin.clear()
+        self._indent_lines(row, row, outdent=True, snapshot=False)
+        self.app.invalidate()
+
+    def _indent_lines(
+        self,
+        first_row: int,
+        last_row: int,
+        *,
+        outdent: bool = False,
+        snapshot: bool = True,
+    ) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        lines = text.split("\n")
+        first_row = max(0, min(first_row, len(lines) - 1))
+        last_row = max(first_row, min(last_row, len(lines) - 1))
+
+        doc = buf.document
+        cursor_row = doc.cursor_position_row
+        cursor_col = doc.cursor_position_col
+        unit = self._indent_unit()
+
+        for row in range(first_row, last_row + 1):
+            line = lines[row]
+            if outdent:
+                if line.startswith("\t"):
+                    removed = 1
+                else:
+                    removed = min(
+                        len(line) - len(line.lstrip(" ")),
+                        self._shiftwidth,
+                    )
+                lines[row] = line[removed:]
+                if row == cursor_row:
+                    cursor_col = max(0, cursor_col - removed)
+            else:
+                lines[row] = unit + line
+                if row == cursor_row:
+                    cursor_col += len(unit)
+
+        new_text = "\n".join(lines)
+        new_position = self._line_start_index(new_text, cursor_row) + cursor_col
+        self._set_buffer_text(buf, new_text, min(new_position, len(new_text)))
+        if snapshot:
+            self._snapshot()
+
+    def _linewise_range(self, first_row: int, last_row: int) -> tuple[int, int]:
+        text = self.current.text_area.text
+        total = self._line_count(text)
+        first_row = max(0, min(first_row, total - 1))
+        last_row = max(0, min(last_row, total - 1))
+        if last_row < first_row:
+            first_row, last_row = last_row, first_row
+        start = self._line_start_index(text, first_row)
+        _, last_end = self._row_bounds(text, last_row)
+        end = last_end if last_row >= total - 1 else last_end + 1
+        return start, end
+
+    def _operator_motion_range(
+        self, key: str, count: int
+    ) -> Optional[tuple[int, int, bool]]:
+        area = self.current.text_area
+        buf = area.buffer
+        doc = buf.document
+        text = area.text
+        position = buf.cursor_position
+        total = self._line_count(text)
+        row = doc.cursor_position_row
+        line_start = doc.translate_row_col_to_index(row, 0)
+        line_end = doc.translate_row_col_to_index(row, len(doc.current_line))
+
+        if key in ("j", "KEY_DOWN"):
+            return (*self._linewise_range(row, min(total - 1, row + count)), True)
+        if key in ("k", "KEY_UP"):
+            return (*self._linewise_range(max(0, row - count), row), True)
+        if key == "G":
+            target_row = (
+                total - 1 if count == 1 else min(total - 1, count - 1)
+            )
+            return (*self._linewise_range(row, target_row), True)
+        if key in ("h", "KEY_LEFT"):
+            return (max(line_start, position - count), position, False)
+        if key in ("l", "KEY_RIGHT"):
+            return (position, min(line_end, position + count), False)
+        if key in ("0", "KEY_HOME"):
+            return (line_start, position, False)
+        if key == "^":
+            line = doc.current_line
+            target = line_start + (len(line) - len(line.lstrip()))
+            target = min(target, line_end)
+            return (min(target, position), max(target, position), False)
+        if key in ("$", "KEY_END"):
+            return (position, line_end, False)
+        if key == "w":
+            offset = doc.find_next_word_beginning(count=count)
+            target = position + offset if offset is not None else line_end
+            return (position, max(position, target), False)
+        if key == "b":
+            offset = doc.find_previous_word_beginning(count=count)
+            target = position + offset if offset is not None else 0
+            return (min(position, target), position, False)
+        if key == "e":
+            offset = doc.find_next_word_ending(count=count)
+            if offset is None:
+                target = line_end
+            else:
+                # find_next_word_ending() returns the position just after
+                # the final character of the word.
+                target = min(len(text), position + offset)
+            if target <= position:
+                return None
+            return (position, target, False)
+        return None
+
+    def _apply_operator(
+        self,
+        operator: str,
+        start: int,
+        end: int,
+        linewise: bool,
+    ) -> None:
+        area = self.current.text_area
+        buf = area.buffer
+        text = area.text
+        if end < start:
+            start, end = end, start
+        selected = text[start:end]
+
+        if linewise:
+            register_value = selected or "\n"
+            if not register_value.endswith("\n"):
+                register_value += "\n"
+        else:
+            register_value = selected
+
+        if operator in ("d", "y", "c") and (selected or linewise):
+            self.register = register_value
+            self._register_linewise = linewise
+
+        if operator == "y":
+            # Yanking must not move the cursor (Vim keeps it in place).
+            self.message = f"Yanked {len(selected)} character(s)"
+            self.app.invalidate()
+            return
+
+        if operator in (">", "<"):
+            first_row = text.count("\n", 0, start)
+            last_row = (
+                text.count("\n", 0, max(start, end - 1))
+                if end > start
+                else first_row
+            )
+            self._indent_lines(first_row, last_row, outdent=(operator == "<"))
+            self.message = "Indented" if operator == ">" else "Outdented"
+            return
+
+        if operator == "c" and linewise:
+            lines = text.split("\n")
+            first_row = text.count("\n", 0, start)
+            last_row = (
+                text.count("\n", 0, max(start, end - 1))
+                if end > start
+                else first_row
+            )
+            lines[first_row:last_row + 1] = [""]
+            new_text = "\n".join(lines)
+            self._set_buffer_text(
+                buf,
+                new_text,
+                self._line_start_index(new_text, first_row),
+            )
+            # Keep the change and the text typed in Insert mode in one
+            # undo step; Esc commits the session.
+            self._set_mode("INSERT")
+            self.message = "-- INSERT --"
+            return
+
+        delete_start = start
+        if (
+            linewise
+            and end >= len(text)
+            and start > 0
+            and text[start - 1] == "\n"
+        ):
+            delete_start = start - 1
+
+        new_text = text[:delete_start] + text[end:]
+        cursor = min(delete_start, len(new_text))
+        self._set_buffer_text(buf, new_text, cursor)
+
+        if operator == "c":
+            # The deletion is part of the Insert session that follows, so
+            # it is committed on Esc together with the typed text.
+            self._set_mode("INSERT")
+            self.message = "-- INSERT --"
+        else:
+            self._snapshot()
+            self.message = f"Deleted {len(selected)} character(s)"
+
+    def _delete_forward(
+        self,
+        count: int = 1,
+        *,
+        snapshot: bool = True,
+        clamp: bool = True,
+    ) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        position = buf.cursor_position
+        if position >= len(text):
+            return
+        if text[position] == "\n":
+            # There is no character under the cursor on an empty line.
+            return
+        doc = buf.document
+        line_end = doc.translate_row_col_to_index(
+            doc.cursor_position_row, len(doc.current_line)
+        )
+        end = min(line_end, position + count)
+        self.register = text[position:end]
+        self._register_linewise = False
+        new_text = text[:position] + text[end:]
+        cursor = min(position, len(new_text))
+        self._set_buffer_text(buf, new_text, cursor)
+        if clamp and cursor > 0:
+            # Deleting the last character(s) leaves the cursor on the
+            # newline; Vim keeps it on the last remaining character.
+            if cursor >= len(new_text) or new_text[cursor] == "\n":
+                line_start = new_text.rfind("\n", 0, cursor) + 1
+                buf.cursor_position = max(line_start, cursor - 1)
+        if snapshot:
+            self._snapshot()
+
+    def _delete_backward(self, count: int = 1) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        position = buf.cursor_position
+        doc = buf.document
+        line_start = doc.translate_row_col_to_index(
+            doc.cursor_position_row, 0
+        )
+        start = max(line_start, position - count)
+        if start == position:
+            return
+        self.register = text[start:position]
+        self._register_linewise = False
+        new_text = text[:start] + text[position:]
+        self._set_buffer_text(buf, new_text, min(start, len(new_text)))
+        self._snapshot()
+
+    def _join_lines(self, count: int = 1) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        lines = text.split("\n")
+        row = buf.document.cursor_position_row
+        if row >= len(lines) - 1:
+            self.message = "Nothing to join"
+            return
+        span = count if count > 1 else 2
+        end_row = min(len(lines) - 1, row + span - 1)
+        join_point = len(lines[row])
+        joined = lines[row]
+        for next_row in range(row + 1, end_row + 1):
+            piece = lines[next_row].lstrip()
+            if joined and piece:
+                joined += " " + piece
+            else:
+                joined += piece
+        lines[row:end_row + 1] = [joined]
+        new_text = "\n".join(lines)
+        position = self._line_start_index(new_text, row) + join_point
+        self._set_buffer_text(buf, new_text, min(position, len(new_text)))
+        self._snapshot()
+        self.message = f"Joined {end_row - row + 1} lines"
+
+    def _toggle_case(self, count: int = 1) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        position = buf.cursor_position
+        doc = buf.document
+        line_start = doc.translate_row_col_to_index(
+            doc.cursor_position_row, 0
+        )
+        line_end = doc.translate_row_col_to_index(
+            doc.cursor_position_row, len(doc.current_line)
+        )
+        end = min(line_end, position + count)
+        if end <= position:
+            return
+        chars = list(text)
+        for index in range(position, end):
+            char = chars[index]
+            chars[index] = (
+                char.lower() if char.isupper()
+                else char.upper() if char.islower()
+                else char
+            )
+        new_text = "".join(chars)
+        cursor = end if end < line_end else max(line_start, line_end - 1)
+        self._set_buffer_text(buf, new_text, min(cursor, len(new_text)))
+        self._snapshot()
+
+    def _replace_chars(self, char: str, count: int = 1) -> None:
+        buf = self.current.text_area.buffer
+        text = buf.text
+        position = buf.cursor_position
+        doc = buf.document
+        line_end = doc.translate_row_col_to_index(
+            doc.cursor_position_row, len(doc.current_line)
+        )
+        end = min(line_end, position + count)
+        if end <= position:
+            return
+        new_text = text[:position] + char * (end - position) + text[end:]
+        cursor = min(end - 1, len(new_text))
+        self._set_buffer_text(buf, new_text, max(0, cursor))
+        self._snapshot()
+        self.message = f"Replaced {end - position} character(s)"
+
+    def _replace_chars_with_newline(self, count: int = 1) -> None:
+        """Vim's ``r<CR>``: replace characters with a line break."""
+        buf = self.current.text_area.buffer
+        text = buf.text
+        position = buf.cursor_position
+        if position >= len(text) or text[position] == "\n":
+            return
+        doc = buf.document
+        line_end = doc.translate_row_col_to_index(
+            doc.cursor_position_row, len(doc.current_line)
+        )
+        end = min(line_end, position + count)
+        if end <= position:
+            return
+        new_text = text[:position] + ("\n" * (end - position)) + text[end:]
+        # The cursor lands at column 0 of the first newly created line.
+        self._set_buffer_text(buf, new_text, min(position + 1, len(new_text)))
+        self._snapshot()
+        self.message = "Replaced with line break"
+
+    def _word_under_cursor(self) -> str:
+        doc = self.current.text_area.buffer.document
+        line = doc.current_line
+        column = min(doc.cursor_position_col, len(line))
+        if not line:
+            return ""
+        start = column
+        while start > 0 and (
+            line[start - 1].isalnum() or line[start - 1] == "_"
+        ):
+            start -= 1
+        end = column
+        while end < len(line) and (
+            line[end].isalnum() or line[end] == "_"
+        ):
+            end += 1
+        return line[start:end]
+
     def _update_visual_selection(self) -> None:
         if self._visual_anchor is None or self.mode not in ("VISUAL", "VISUAL LINE"):
             return
@@ -412,8 +1148,10 @@ class PyVim:
         if anchor is None:
             anchor = buf.cursor_position
 
-        anchor = max(0, min(anchor, len(text) - 1))
-        cursor = max(0, min(buf.cursor_position, len(text) - 1))
+        # Positions at len(text) are valid: they represent the empty last
+        # line, which the linewise selection code below handles.
+        anchor = max(0, min(anchor, len(text)))
+        cursor = max(0, min(buf.cursor_position, len(text)))
 
         if self._visual_kind == "line":
             low = min(anchor, cursor)
@@ -436,14 +1174,22 @@ class PyVim:
         buf = self.current.text_area.buffer
         start, end = self._visual_range()
         selected = buf.text[start:end]
+        linewise = self._visual_kind == "line"
 
-        if not selected:
+        if not selected and not linewise:
             self.message = "Nothing selected"
             self._set_mode("NORMAL")
             return
 
-        self.register = selected
-        self._register_linewise = self._visual_kind == "line"
+        if linewise:
+            register_value = selected if selected else "\n"
+            if not register_value.endswith("\n"):
+                register_value += "\n"
+        else:
+            register_value = selected
+
+        self.register = register_value
+        self._register_linewise = linewise
 
         clipboard_message = ""
         try:
@@ -456,9 +1202,22 @@ class PyVim:
 
         if delete:
             old_text = buf.text
-            new_text = old_text[:start] + old_text[end:]
-            self._set_buffer_text(buf, new_text, start)
-            self._snapshot()
+            delete_start = start
+            # Deleting the last (linewise) line must also remove the newline
+            # that precedes it, otherwise an empty trailing line is left.
+            if (
+                self._visual_kind == "line"
+                and end >= len(old_text)
+                and start > 0
+                and old_text[start - 1] == "\n"
+            ):
+                delete_start = start - 1
+            new_text = old_text[:delete_start] + old_text[end:]
+            self._set_buffer_text(
+                buf, new_text, min(delete_start, len(new_text))
+            )
+            if not change:
+                self._snapshot()
 
         self._visual_anchor = None
         self._set_mode("INSERT" if change else "NORMAL")
@@ -499,12 +1258,16 @@ class PyVim:
 
             if after:
                 insert_at = line_end
-                prefix = ""
-                if insert_at == len(text) and text and not text.endswith("\n"):
-                    prefix = "\n"
-                value = prefix + value
-                # Put the cursor on the first character of the pasted block.
-                cursor = insert_at + len(prefix)
+                if insert_at == len(text):
+                    # Appending after the last line always starts a new line.
+                    # The register's trailing newline is a terminator, not an
+                    # extra blank line.
+                    prefix = "\n" if text else ""
+                    block = value[:-1] if value.endswith("\n") else value
+                    value = prefix + block
+                    cursor = insert_at + len(prefix)
+                else:
+                    cursor = insert_at
             else:
                 insert_at = line_start
                 cursor = line_start
@@ -514,7 +1277,7 @@ class PyVim:
         self._set_buffer_text(buf, new_text, cursor)
         self._snapshot()
 
-    def _move_cursor_key(self, key: str) -> None:
+    def _move_cursor_key(self, key: str, *, insert: bool = False) -> None:
         buf = self.current.text_area.buffer
         doc = buf.document
         row = doc.cursor_position_row
@@ -522,9 +1285,14 @@ class PyVim:
         line_end = doc.translate_row_col_to_index(row, len(doc.current_line))
 
         if key in ("h", "KEY_LEFT"):
-            buf.cursor_left()
+            if buf.cursor_position > line_start:
+                buf.cursor_position = buf.cursor_position - 1
         elif key in ("l", "KEY_RIGHT"):
-            buf.cursor_right()
+            # In Insert/Replace mode the cursor may sit just past the last
+            # character so text can be appended there.
+            limit = line_end if insert else max(line_start, line_end - 1)
+            if buf.cursor_position < limit:
+                buf.cursor_position = buf.cursor_position + 1
         elif key in ("j", "KEY_DOWN"):
             buf.cursor_down()
         elif key in ("k", "KEY_UP"):
@@ -532,29 +1300,64 @@ class PyVim:
         elif key in ("0", "KEY_HOME"):
             buf.cursor_position = line_start
         elif key in ("$", "KEY_END"):
-            # Vim puts the cursor on the last character of the line.  Using
+            # Vim puts the cursor on the last character of the line. Using
             # line_end would place it on the newline, where "x" would join
             # lines instead of deleting the last character.
-            buf.cursor_position = (
-                max(line_start, line_end - 1) if line_end > line_start
-                else line_start
-            )
+            if insert:
+                buf.cursor_position = line_end
+            else:
+                buf.cursor_position = (
+                    max(line_start, line_end - 1) if line_end > line_start
+                    else line_start
+                )
         elif key == "^":
             line = doc.current_line
             buf.cursor_position = line_start + (
                 len(line) - len(line.lstrip())
             )
         elif key == "w":
-            buf.cursor_position = doc.find_next_word_beginning()
+            offset = doc.find_next_word_beginning()
+            if offset is not None:
+                buf.cursor_position = buf.cursor_position + offset
         elif key == "b":
-            buf.cursor_position = doc.find_previous_word_beginning()
+            offset = doc.find_previous_word_beginning()
+            if offset is not None:
+                buf.cursor_position = buf.cursor_position + offset
         elif key == "e":
-            buf.cursor_position = doc.find_next_word_ending()
+            offset = doc.find_next_word_ending()
+            if offset is not None and offset > 0:
+                buf.cursor_position = min(
+                    len(buf.text) - 1,
+                    buf.cursor_position + offset - 1,
+                )
         elif key == "G":
             last_row = max(0, doc.line_count - 1)
             buf.cursor_position = doc.translate_row_col_to_index(last_row, 0)
 
     def _visual(self, key: str) -> None:
+        if key.isdigit() and (self._count or key != "0"):
+            self._count += key
+            self.message = f"Count: {self._count}"
+            self.app.invalidate()
+            return
+        count = int(self._count) if self._count else 1
+        self._count = ""
+
+        if self._pending == "g":
+            self._pending = None
+            if key == "g":
+                self._goto_row(0, first_nonblank=True)
+                self._update_visual_selection()
+            else:
+                self.message = "gg cancelled"
+            return
+
+        if key == "g":
+            self._pending = "g"
+            self.message = "g..."
+            self.app.invalidate()
+            return
+
         if key == "y":
             self._copy_selection()
             return
@@ -562,7 +1365,13 @@ class PyVim:
             self._copy_selection(delete=True)
             return
         if key == "c":
-            self._copy_selection(delete=True, change=True)
+            if self._visual_kind == "line":
+                start, end = self._visual_range()
+                self._visual_anchor = None
+                self._apply_operator("c", start, end, True)
+                self.message = "-- INSERT --"
+            else:
+                self._copy_selection(delete=True, change=True)
             return
         if key == "v":
             self._visual_kind = (
@@ -575,11 +1384,223 @@ class PyVim:
             )
             self._update_visual_selection()
             return
+        if key == "o":
+            if self._visual_anchor is not None:
+                buf = self.current.text_area.buffer
+                current = buf.cursor_position
+                buf.cursor_position = self._visual_anchor
+                self._visual_anchor = current
+                self._update_visual_selection()
+            return
+        if key in (">", "<"):
+            buf = self.current.text_area.buffer
+            text = buf.text
+            start, end = self._visual_range()
+            first_row = text.count("\n", 0, start)
+            last_row = (
+                text.count("\n", 0, max(start, end - 1))
+                if end > start
+                else first_row
+            )
+            self._indent_lines(first_row, last_row, outdent=(key == "<"))
+            self._visual_anchor = None
+            self._set_mode("NORMAL")
+            self.message = "Indented" if key == ">" else "Outdented"
+            return
+        if key == "~":
+            buf = self.current.text_area.buffer
+            text = buf.text
+            start, end = self._visual_range()
+            selected = text[start:end]
+            flipped = "".join(
+                char.lower() if char.isupper()
+                else char.upper() if char.islower()
+                else char
+                for char in selected
+            )
+            new_text = text[:start] + flipped + text[end:]
+            self._set_buffer_text(buf, new_text, start)
+            self._snapshot()
+            self._visual_anchor = None
+            self._set_mode("NORMAL")
+            self.message = f"Toggled {len(selected)} character(s)"
+            return
+        if key == "J":
+            buf = self.current.text_area.buffer
+            text = buf.text
+            start, end = self._visual_range()
+            first_row = text.count("\n", 0, start)
+            last_row = (
+                text.count("\n", 0, max(start, end - 1))
+                if end > start
+                else first_row
+            )
+            buf.cursor_position = self._line_start_index(text, first_row)
+            self._join_lines(last_row - first_row + 1)
+            self._visual_anchor = None
+            self._set_mode("NORMAL")
+            return
+        if key in ("p", "P"):
+            if not self.register:
+                self.message = "Register is empty"
+                return
+            buf = self.current.text_area.buffer
+            text = buf.text
+            start, end = self._visual_range()
+            value = self.register
+            new_text = text[:start] + value + text[end:]
+            cursor = start + max(0, len(value) - 1)
+            self._set_buffer_text(
+                buf, new_text, min(cursor, len(new_text))
+            )
+            self._snapshot()
+            self._visual_anchor = None
+            self._set_mode("NORMAL")
+            self.message = f"Pasted {len(value)} character(s)"
+            return
 
         self._move_cursor_key(key)
+        for _ in range(max(1, count) - 1):
+            self._move_cursor_key(key)
         self._update_visual_selection()
 
     def _normal(self, key: str) -> None:
+        # A pending "r" consumes the next key as the replacement character.
+        if self._pending == "r":
+            count = self._pending_count
+            self._pending = None
+            self._pending_count = 1
+            if key in ("\r", "\n", "KEY_ENTER"):
+                self._replace_chars_with_newline(count)
+            elif key == "\t":
+                self._replace_chars("\t", count)
+            elif len(key) == 1 and key.isprintable():
+                self._replace_chars(key, count)
+            else:
+                self.message = "Replace cancelled"
+            return
+
+        # A pending "g" waits for the second "g" (gg).
+        if self._pending == "g":
+            count = self._pending_count
+            self._pending = None
+            self._pending_count = 1
+            if key == "g":
+                self._goto_row(max(0, count - 1), first_nonblank=True)
+                self.message = f"Line {max(0, count - 1) + 1}"
+            else:
+                self.message = "gg cancelled"
+            return
+
+        # Operators wait for a motion; dd/yy/cc/>>/<< are linewise.
+        if self._pending in ("d", "y", "c", ">", "<"):
+            operator = self._pending
+            count = self._pending_count
+
+            # A count may also follow the operator, as in "d2w".
+            if key.isdigit() and (self._pending_digits or key != "0"):
+                self._pending_digits += key
+                self.message = f"{operator}{self._pending_digits}"
+                self.app.invalidate()
+                return
+
+            if self._pending_digits:
+                count *= int(self._pending_digits)
+            self._pending = None
+            self._pending_count = 1
+            self._pending_digits = ""
+
+            if key == "g":
+                # Two-key motion "gg" after an operator (dgg, ygg, ...).
+                self._pending = operator + "g"
+                self.message = f"{operator}g..."
+                self.app.invalidate()
+                return
+
+            if key == operator:
+                row = self.current.text_area.buffer.document.cursor_position_row
+                start, end = self._linewise_range(row, row + count - 1)
+                self._apply_operator(operator, start, end, True)
+                return
+
+            if operator in (">", "<"):
+                self.message = "Indent cancelled"
+                return
+
+            motion_key = key
+            if operator == "c" and key == "w":
+                # Vim's "cw" behaves like "ce": it does not consume the
+                # whitespace after the word.
+                motion_key = "e"
+            motion = self._operator_motion_range(motion_key, count)
+            if motion is None:
+                self.message = f"Operator {operator} cancelled"
+                return
+            start, end, linewise = motion
+            self._apply_operator(operator, start, end, linewise)
+            return
+
+        # The second half of an operator+motion "gg" command.
+        if (
+            self._pending is not None
+            and len(self._pending) == 2
+            and self._pending.endswith("g")
+            and self._pending[0] in "dyc<>"
+        ):
+            operator = self._pending[0]
+            self._pending = None
+            self._pending_count = 1
+            self._pending_digits = ""
+            if key != "g":
+                self.message = f"Operator {operator} cancelled"
+                return
+            row = self.current.text_area.buffer.document.cursor_position_row
+            start, end = self._linewise_range(0, row)
+            self._apply_operator(operator, start, end, True)
+            return
+
+        # Count prefix (a bare "0" is a motion, not a count).
+        if key.isdigit() and (self._count or key != "0"):
+            self._count += key
+            self.message = f"Count: {self._count}"
+            self.app.invalidate()
+            return
+        explicit_count = bool(self._count)
+        count = int(self._count) if self._count else 1
+        self._count = ""
+
+        # Operators and multi-key commands.
+        if key in ("d", "y", "c", ">", "<"):
+            self._pending = key
+            self._pending_count = count
+            self._pending_digits = ""
+            self.message = f"-- {key} --"
+            self.app.invalidate()
+            return
+
+        if key == "g":
+            self._pending = "g"
+            self._pending_count = count
+            self.message = "g..."
+            self.app.invalidate()
+            return
+
+        if key == "r":
+            self._pending = "r"
+            self._pending_count = count
+            self.message = "Replace character: press a key"
+            self.app.invalidate()
+            return
+
+        self._run_normal(key, count, explicit_count=explicit_count)
+
+    def _run_normal(
+        self,
+        key: str,
+        count: int = 1,
+        *,
+        explicit_count: bool = False,
+    ) -> None:
         area = self.current.text_area
         buf = area.buffer
         doc = buf.document
@@ -588,20 +1609,28 @@ class PyVim:
         line_start = doc.translate_row_col_to_index(row, 0)
         line_end = doc.translate_row_col_to_index(row, len(doc.current_line))
         text = area.text
+        total = self._line_count(text)
 
         if key in (
             "h", "j", "k", "l",
             "KEY_LEFT", "KEY_RIGHT", "KEY_UP", "KEY_DOWN",
             "0", "$", "^", "KEY_HOME", "KEY_END",
-            "w", "b", "e", "G",
+            "w", "b", "e",
         ):
-            self._move_cursor_key(key)
+            for _ in range(max(1, count)):
+                self._move_cursor_key(key)
 
-        elif key == "g":
-            self.message = (
-                "Use :1 to jump to the first line, "
-                "or :{number} to jump to a line"
+        elif key == "G":
+            target_row = (
+                min(total - 1, count - 1)
+                if explicit_count
+                else total - 1
             )
+            self._goto_row(target_row, first_nonblank=True)
+            self.message = f"Line {target_row + 1}"
+
+        elif key in ("\r", "\n", "ENTER"):
+            self._goto_row(min(total - 1, row + count), first_nonblank=True)
 
         elif key == "i":
             self._set_mode("INSERT")
@@ -620,49 +1649,52 @@ class PyVim:
             self._set_mode("INSERT")
 
         elif key == "o":
-            new_text = text[:line_end] + "\n" + text[line_end:]
-            self._set_buffer_text(buf, new_text, line_end + 1)
-            self._snapshot()
-            self._set_mode("INSERT")
+            self._open_line(above=False)
 
         elif key == "O":
-            new_text = text[:line_start] + "\n" + text[line_start:]
-            self._set_buffer_text(buf, new_text, line_start)
-            self._snapshot()
-            self._set_mode("INSERT")
+            self._open_line(above=True)
 
         elif key == "x":
-            if pos < len(text):
-                self.register = text[pos]
-                self._register_linewise = False
-                new_text = text[:pos] + text[pos + 1:]
-                self._set_buffer_text(
-                    buf,
-                    new_text,
-                    min(pos, len(new_text)),
-                )
-                self._snapshot()
+            self._delete_forward(count)
+
+        elif key == "X":
+            self._delete_backward(count)
 
         elif key == "D":
-            if pos < line_end:
-                self.register = text[pos:line_end]
-                self._register_linewise = False
-                new_text = text[:pos] + text[line_end:]
-                self._set_buffer_text(buf, new_text, pos)
-                self._snapshot()
+            self._apply_operator("d", pos, line_end, False)
 
         elif key == "C":
-            self._normal("D")
+            self._apply_operator("c", pos, line_end, False)
+
+        elif key == "Y":
+            start, end = self._linewise_range(row, row + count - 1)
+            self._apply_operator("y", start, end, True)
+
+        elif key == "S":
+            start, end = self._linewise_range(row, row + count - 1)
+            self._apply_operator("c", start, end, True)
+
+        elif key == "s":
+            self._delete_forward(count, snapshot=False, clamp=False)
             self._set_mode("INSERT")
 
+        elif key == "J":
+            self._join_lines(count)
+
+        elif key == "~":
+            self._toggle_case(count)
+
         elif key == "u":
-            self.undo()
+            for _ in range(max(1, count)):
+                self.undo()
 
         elif key == "p":
-            self._paste_register(after=True)
+            for _ in range(max(1, count)):
+                self._paste_register(after=True)
 
         elif key == "P":
-            self._paste_register(after=False)
+            for _ in range(max(1, count)):
+                self._paste_register(after=False)
 
         elif key == "v":
             self._visual_anchor = pos
@@ -691,8 +1723,14 @@ class PyVim:
         elif key == "N":
             self._find_next(reverse=self.search_forward)
 
-        elif key == "r":
-            self.message = "Press R to enter Replace mode, or Esc to return"
+        elif key in ("*", "#"):
+            word = self._word_under_cursor()
+            if not word:
+                self.message = "No word under cursor"
+            else:
+                self.search_pattern = word
+                self.search_forward = key == "*"
+                self._find_next(reverse=key == "#")
 
         elif key == "R":
             self._set_mode("REPLACE")
@@ -748,15 +1786,17 @@ class PyVim:
         buf = self.current.text_area.buffer
         text = buf.text
         start = buf.cursor_position
+        haystack = text.lower() if self._ignorecase else text
+        needle = pattern.lower() if self._ignorecase else pattern
 
         if reverse:
-            index = text.rfind(pattern, 0, max(0, start))
+            index = haystack.rfind(needle, 0, max(0, start))
             if index < 0:
-                index = text.rfind(pattern)
+                index = haystack.rfind(needle)
         else:
-            index = text.find(pattern, min(len(text), start + 1))
+            index = haystack.find(needle, min(len(haystack), start + 1))
             if index < 0:
-                index = text.find(pattern, 0)
+                index = haystack.find(needle)
 
         if index >= 0:
             buf.cursor_position = index
@@ -787,7 +1827,13 @@ class PyVim:
                 .replace("\r", "\n")
             )
 
-            target_path.write_bytes(content.encode("utf-8"))
+            # The buffer text no longer contains the final line terminator.
+            # Non-empty buffers are always written with one, matching Vim.
+            if content:
+                data = content + "\n"
+            else:
+                data = "\n" if entry.final_newline else ""
+            target_path.write_bytes(data.encode("utf-8"))
 
             # Update buffer metadata only after the write succeeds.
             if content != buffer.text:
@@ -801,6 +1847,7 @@ class PyVim:
             entry.name = str(target_path)
             entry.text_area.lexer = self._make_lexer(target_path)
             entry.saved_text = content
+            entry.final_newline = data.endswith("\n")
 
             self.message = f'"{target_path}" written (LF)'
             return True
@@ -923,6 +1970,9 @@ class PyVim:
             except ValueError:
                 self.message = "Invalid buffer number"
 
+        elif command == "set":
+            self.message = "Usage: :set option[=value] (try :set all)"
+
         elif command.startswith("set "):
             self._set_option(command[4:].strip())
 
@@ -931,8 +1981,9 @@ class PyVim:
 
         elif command in ("help", "h"):
             self.message = (
-                "Commands: :w :q :wq :q! :e file :bn :bp :ls "
-                ":set number :%s/old/new/g"
+                "i/a/o/O insert | R replace | d/y/c/</> operators | "
+                "counts, dd/yy/cc, gg/G, J, ~, r | / ? search, n/N next | "
+                "paste keeps indent | :set all"
             )
 
         elif command.isdigit():
@@ -947,30 +1998,116 @@ class PyVim:
         if self.mode == "COMMAND":
             self._set_mode("NORMAL")
 
+    _OPTION_ALIASES = {
+        "ts": "tabstop",
+        "sw": "shiftwidth",
+        "et": "expandtab",
+        "ai": "autoindent",
+        "ic": "ignorecase",
+        "nu": "number",
+    }
+
+    _TOGGLE_ATTRIBUTES = {
+        "expandtab": "_expandtab",
+        "autoindent": "_autoindent",
+        "ignorecase": "_ignorecase",
+        "number": "_show_line_numbers",
+        "wrap": "_wrap_lines",
+    }
+
+    def _option_value(self, name: str) -> bool | int:
+        if name == "tabstop":
+            return self._tabstop
+        if name == "shiftwidth":
+            return self._shiftwidth
+        return getattr(self, self._TOGGLE_ATTRIBUTES[name])
+
+    def _set_toggle(self, name: str, enabled: bool) -> str:
+        setattr(self, self._TOGGLE_ATTRIBUTES[name], enabled)
+
+        if name == "number":
+            self.editor_window.left_margins = (
+                [NumberedMargin()] if enabled else []
+            )
+            return f"Line numbers {'enabled' if enabled else 'disabled'}"
+        if name == "wrap":
+            return f"Wrap {'enabled' if enabled else 'disabled'}"
+        return f"{name} {'enabled' if enabled else 'disabled'}"
+
+    def _apply_option(self, option: str) -> str:
+        query = option.endswith("?")
+        if query:
+            option = option[:-1]
+
+        if option == "all":
+            flags = []
+            for name in self._TOGGLE_ATTRIBUTES:
+                if self._option_value(name):
+                    flags.append(name)
+                else:
+                    flags.append("no" + name)
+            return (
+                f"tabstop={self._tabstop} shiftwidth={self._shiftwidth} "
+                + " ".join(flags)
+            )
+
+        if "=" in option:
+            name, value = option.split("=", 1)
+            name = self._OPTION_ALIASES.get(name, name)
+
+            if name in ("tabstop", "shiftwidth"):
+                try:
+                    number = int(value)
+                except ValueError:
+                    return f"Invalid value for {name}: {value}"
+                if not 1 <= number <= 32:
+                    return f"{name} must be between 1 and 32"
+                if name == "tabstop":
+                    self._tabstop = number
+                else:
+                    self._shiftwidth = number
+                return f"{name}={number}"
+
+            if name in self._TOGGLE_ATTRIBUTES:
+                lowered = value.lower()
+                if lowered in ("0", "off", "false", "no"):
+                    return self._set_toggle(name, False)
+                if lowered in ("1", "on", "true", "yes"):
+                    return self._set_toggle(name, True)
+                return f"Invalid value for {name}: {value}"
+
+            return f"Unknown option: {name}"
+
+        name = option
+        enabled = True
+        if name.startswith("no"):
+            base = self._OPTION_ALIASES.get(name[2:], name[2:])
+            if base in self._TOGGLE_ATTRIBUTES:
+                name = base
+                enabled = False
+
+        name = self._OPTION_ALIASES.get(name, name)
+
+        if name in ("tabstop", "shiftwidth"):
+            return f"{name}={self._option_value(name)}"
+
+        if name in self._TOGGLE_ATTRIBUTES:
+            if query:
+                value = self._option_value(name)
+                return name if value else "no" + name
+            return self._set_toggle(name, enabled)
+
+        return f"Unknown option: {option}"
+
     def _set_option(self, option: str) -> None:
-        if option in ("number", "nu"):
-            self._show_line_numbers = True
-            self.editor_window.left_margins = [NumberedMargin()]
-            self.message = "Line numbers enabled"
+        tokens = option.split()
+        if not tokens:
+            self.message = "Usage: :set option[=value] (try :set all)"
+            return
 
-        elif option in ("nonumber", "nonu"):
-            self._show_line_numbers = False
-            self.editor_window.left_margins = []
-            self.message = "Line numbers disabled"
-
-        elif option == "wrap":
-            self.editor_window.wrap_lines = Condition(lambda: True)
-            self.message = "Wrap enabled"
-
-        elif option == "nowrap":
-            self.editor_window.wrap_lines = Condition(lambda: False)
-            self.message = "Wrap disabled"
-
-        elif option in ("ignorecase", "ic"):
-            self.message = "Ignore-case search is not enabled yet"
-
-        else:
-            self.message = f"Unknown option: {option}"
+        messages = [self._apply_option(token) for token in tokens]
+        self.message = "; ".join(message for message in messages if message)
+        self.app.invalidate()
 
     def _substitute(self, command: str) -> None:
         # Supports literal :s/old/new[/g] on the current line and
@@ -999,6 +2136,19 @@ class PyVim:
 
         substitutions = 0
         for i in range(first_row, last_row + 1):
+            if self._ignorecase:
+                pattern = re.compile(re.escape(old), re.IGNORECASE)
+                count = len(pattern.findall(lines[i]))
+                if count == 0:
+                    continue
+                if "g" in flags:
+                    lines[i] = pattern.sub(lambda _match: new, lines[i])
+                    substitutions += count
+                else:
+                    lines[i] = pattern.sub(lambda _match: new, lines[i], count=1)
+                    substitutions += 1
+                continue
+
             count = lines[i].count(old)
             if count == 0:
                 continue
@@ -1078,7 +2228,9 @@ class PyVim:
             if not data:
                 return
 
-            data = data.replace("\r\n", "\n").replace("\r", "\n")
+            data = self._prepare_paste(event.current_buffer, data)
+            if not data:
+                return
 
             if self.mode == "REPLACE":
                 self._replace_insert_text(data)
@@ -1099,8 +2251,10 @@ class PyVim:
             if not data:
                 return
 
-            data = data.replace("\r\n", "\n").replace("\r", "\n")
             buf = self.current.text_area.buffer
+            data = self._prepare_paste(buf, data)
+            if not data:
+                return
             pos = buf.cursor_position
             new_text = buf.text[:pos] + data + buf.text[pos:]
             cursor = min(len(new_text), pos + len(data))
@@ -1118,10 +2272,25 @@ class PyVim:
             eager=True,
         )
         def insert_newline(event):
-            event.current_buffer.newline(copy_margin=False)
+            self._insert_newline()
             if self.mode == "REPLACE":
                 self._replace_origin.clear()
-            self._snapshot()
+
+        @kb.add(
+            "tab",
+            filter=Condition(lambda: self.mode == "INSERT"),
+            eager=True,
+        )
+        def insert_tab(event):
+            self._insert_tab()
+
+        @kb.add(
+            Keys.BackTab,
+            filter=Condition(lambda: self.mode in ("INSERT", "REPLACE")),
+            eager=True,
+        )
+        def insert_backtab(event):
+            self._outdent_current_line(replace=self.mode == "REPLACE")
 
         @kb.add(
             Keys.ControlH,
@@ -1145,7 +2314,7 @@ class PyVim:
             eager=True,
         )
         def replace_tab(event):
-            self._replace_char_at_cursor("\t")
+            self._insert_tab(replace=True)
 
         for literal in ("n", "N", "/", "?"):
             @kb.add(
@@ -1171,7 +2340,7 @@ class PyVim:
                 self._set_mode("NORMAL")
 
             elif key == Keys.BracketedPaste:
-                data = data.replace("\r\n", "\n").replace("\r", "\n")
+                data = self._prepare_paste(buf, data)
                 if data:
                     self._replace_insert_text(data)
                     self._snapshot()
@@ -1202,10 +2371,10 @@ class PyVim:
                     Keys.Home: "KEY_HOME",
                     Keys.End: "KEY_END",
                 }[key]
-                self._move_cursor_key(movement)
+                self._move_cursor_key(movement, insert=True)
 
             elif key == Keys.ControlI:  # Tab
-                self._replace_char_at_cursor("\t")
+                self._insert_tab(replace=True)
 
             elif key == Keys.ControlC:
                 self._snapshot()
@@ -1250,6 +2419,17 @@ class PyVim:
                 self._execute_command(value)
 
         normal_filter = Condition(lambda: self.mode == "NORMAL")
+
+        @kb.add("enter", filter=normal_filter, eager=True)
+        def normal_enter(event):
+            # Mostly used to complete "r<CR>"; otherwise Enter does nothing
+            # remarkable in Normal mode.
+            self._normal("\r")
+
+        @kb.add("tab", filter=normal_filter, eager=True)
+        def normal_tab(event):
+            # Mostly used to complete "r<Tab>".
+            self._normal("\t")
 
         @kb.add("v", filter=normal_filter, eager=True)
         def enter_visual(event):
@@ -1368,6 +2548,7 @@ class PyVim:
         if self._exit_requested:
             return
 
+        self._install_paste_burst_detection()
         try:
             self.app.run()
         except (KeyboardInterrupt, EOFError):
@@ -1389,26 +2570,45 @@ def build_parser() -> argparse.ArgumentParser:
   pyvim --clean main.py         Start with default settings
 
 Normal-mode keys:
-  i/a/o/O       Enter Insert mode
+  i/a/o/O       Enter Insert mode (o/O auto-indent)
   R             Enter Replace mode (overwrite, Esc to return)
   h/j/k/l       Move cursor
   w/b/e         Word navigation
   0/^/$         Line navigation
-  x             Delete character (including newline)
-  u             Undo
+  gg/G          First/last line (counts: 3G)
+  x/X           Delete character forward/backward
+  d/y/c         Delete/yank/change (dd, yy, cc, dw, d$, dgg, ...)
+  >/<           Indent/outdent lines (>>, <<, >j, ...)
+  J             Join lines
+  ~             Toggle character case
+  r{char}       Replace character(s)
+  u / Ctrl+Z    Undo
+  Ctrl+Y        Redo
   p/P           Paste register
   v/V           Visual selection (character/line)
   y             Copy selection (also Ctrl+C)
   d/x           Cut/delete selection
   c             Cut selection and enter Insert mode
+  >/<, J, ~     Indent, join, or toggle case of a selection
+  o             Swap selection ends
   :             Command line
   / ?           Search forward/backward
   n/N           Next/previous match
   Esc           Return to Normal mode
 
+Insert/Replace keys:
+  Tab           Insert tab/spaces (honours tabstop and expandtab)
+  Shift+Tab     Outdent the current line
+  Enter         New line with auto-indent
+  Paste         Indent hasil paste tidak menumpuk (auto-indent aman)
+  Ctrl+S        Save
+  Ctrl+N/P      Next/previous buffer
+
 Ex commands:
   :w, :q, :wq, :q!, :x, :e FILE, :bn, :bp, :ls, :buffer N
   :set number, :set nonumber, :set wrap, :set nowrap
+  :set tabstop=8, :set shiftwidth=4, :set expandtab/noexpandtab
+  :set autoindent/noautoindent, :set ignorecase/noignorecase, :set all
   :s/old/new/, :%s/old/new/g, :{line}, :help
 
 Reserved CLI options (accepted for compatibility):

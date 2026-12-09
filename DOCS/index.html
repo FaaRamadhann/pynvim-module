@@ -77,7 +77,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3v12"></path><path d="M7 10l5 5 5-5"></path><path d="M4 21h16"></path>
               </svg>
-              <span data-en="Download v0.2.8">Unduh v0.2.8</span>
+              <span data-en="Download v0.4.0">Unduh v0.4.0</span>
             </a>
             <a class="btn btn-ghost" href="https://github.com/FaaRamadhann/pynvim-module">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -104,8 +104,8 @@
 <span class="t-mode">NORMAL</span>  notes.txt [+]      <span class="t-dim">1:1  42 lines</span>
 
 <span class="t-key">i</span> insert   <span class="t-key">v</span> visual    <span class="t-key">:</span> command
-<span class="t-key">y</span> copy     <span class="t-key">p</span> paste     <span class="t-key">u</span> undo
-<span class="t-key">R</span> replace  <span class="t-key">/</span> search    <span class="t-key">:wq</span> save &amp; quit</code></pre>
+<span class="t-key">R</span> replace  <span class="t-key">d/y</span> ops    <span class="t-key">u</span> undo
+<span class="t-key">gg/G</span> jump  <span class="t-key">/</span> search    <span class="t-key">:wq</span> save &amp; quit</code></pre>
         </div>
       </div>
     </section>
@@ -115,9 +115,10 @@
         <div class="section-head">
           <p class="eyebrow" data-en="What you get">Yang kamu dapat</p>
           <h2 data-en="Small module, complete editing.">Modul kecil, editing lengkap.</h2>
-          <p class="section-sub" data-en="PyVim 0.2.8 brings visual selection, registers, clipboard sync, safe paste, multi-buffer editing, and reverse search to your Android shell.">
-            PyVim 0.2.8 membawa visual selection, register, sinkronisasi clipboard,
-            paste yang aman, multi-buffer, dan reverse search ke shell Android kamu.
+          <p class="section-sub" data-en="PyVim 0.4.0 adds Vim-style operators, counts, indentation, case toggling, and a full :set system to visual selection, registers, clipboard sync, and multi-buffer editing.">
+            PyVim 0.4.0 menambahkan operator ala Vim, count, indentasi, toggle
+            huruf besar/kecil, dan sistem `:set` lengkap ke visual selection,
+            register, sinkronisasi clipboard, dan multi-buffer.
           </p>
         </div>
 
@@ -127,7 +128,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M6 8h3M6 12h5M6 16h2"></path><path d="M14 8h4M14 12h4M14 16h4"></path></svg>
             </span>
             <h3 data-en="Full modal set">Mode lengkap</h3>
-            <p data-en="NORMAL, INSERT, REPLACE, VISUAL, and VISUAL LINE. Replace mode restores overwritten characters on Backspace.">NORMAL, INSERT, REPLACE, VISUAL, dan VISUAL LINE. Replace mode mengembalikan karakter asli saat `Backspace`.</p>
+            <p data-en="NORMAL, INSERT, REPLACE, VISUAL, and VISUAL LINE, plus counts, dd/yy/cc, dgg, and gg/G.">NORMAL, INSERT, REPLACE, VISUAL, dan VISUAL LINE, plus count, `dd`/`yy`/`cc`, `dgg`, dan `gg`/`G`.</p>
           </article>
 
           <article class="card">
@@ -135,7 +136,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h10l6 6v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"></path><path d="M14 4v6h6"></path><path d="M8 14h6M8 17h4"></path></svg>
             </span>
             <h3 data-en="Visual selection">Visual selection</h3>
-            <p data-en="v for characters, V for lines. Copy with y, cut with d/x, change with c.">`v` per karakter, `V` per baris. Copy dengan `y`, cut dengan `d`/`x`, change dengan `c`.</p>
+            <p data-en="v for characters, V for lines. Copy with y, cut with d/x, change with c, swap ends with o, and indent/join/toggle with >/<, J, ~.">`v` per karakter, `V` per baris. Copy dengan `y`, cut dengan `d`/`x`, change dengan `c`, tukar ujung dengan `o`, dan indent/join/toggle dengan `>`/`<`, `J`, `~`.</p>
           </article>
 
           <article class="card">
@@ -143,7 +144,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"></path></svg>
             </span>
             <h3 data-en="Registers + clipboard">Register + clipboard</h3>
-            <p data-en="p/P paste the internal register. pyperclip also syncs copies to the system clipboard when available.">`p`/`P` menempel register internal. `pyperclip` juga menyinkronkan copy ke clipboard sistem bila tersedia.</p>
+            <p data-en="d/y/c and p/P use the internal register. pyperclip also syncs copies to the system clipboard when available.">`d`/`y`/`c` dan `p`/`P` memakai register internal. `pyperclip` juga menyinkronkan copy ke clipboard sistem bila tersedia.</p>
           </article>
 
           <article class="card">
@@ -151,7 +152,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h9a2 2 0 0 1 2 2v9"></path><path d="M15 9H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2z"></path></svg>
             </span>
             <h3 data-en="Safe paste">Paste aman</h3>
-            <p data-en="Bracketed paste support. Multiline text never copies the previous line's indentation, and CRLF is normalized to LF.">Dukungan bracketed paste. Teks multiline tidak menyalin indentasi baris sebelumnya, dan CRLF dinormalkan ke LF.</p>
+            <p data-en="Bracketed paste support. Multiline text never copies the previous line's indentation, CRLF is normalized to LF, and auto-indent does not stack when pasting.">Dukungan bracketed paste. Teks multiline tidak menyalin indentasi baris sebelumnya, CRLF dinormalkan ke LF, dan auto-indent tidak menumpuk saat paste.</p>
           </article>
 
           <article class="card">
@@ -167,15 +168,15 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
             </span>
             <h3 data-en="Search & replace">Cari &amp; ganti</h3>
-            <p data-en="/ searches forward, ? searches backward, n/N jump between matches, and :s/old/new/ or :%s/old/new/g substitutes.">`/` mencari maju, `?` mencari mundur, `n`/`N` berpindah hasil, dan `:s/old/new/` atau `:%s/old/new/g` untuk substitute.</p>
+            <p data-en="/ searches forward, ? searches backward, */# search the word under the cursor, n/N jump between matches, and :s/old/new/ or :%s/old/new/g substitutes. ignorecase is supported.">`/` mencari maju, `?` mencari mundur, `*`/`#` mencari kata di bawah kursor, `n`/`N` berpindah hasil, dan `:s/old/new/` atau `:%s/old/new/g` untuk substitute. `ignorecase` didukung.</p>
           </article>
 
           <article class="card">
             <span class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h7"></path><path d="M17 16l3 3-3 3"></path></svg>
             </span>
-            <h3 data-en="Line numbers & wrap">Nomor baris &amp; wrap</h3>
-            <p data-en="Toggle with :set number / :set nonumber and :set wrap / :set nowrap. Undo and redo are one key away.">Atur dengan `:set number` / `:set nonumber` dan `:set wrap` / `:set nowrap`. Undo dan redo cukup satu tombol.</p>
+            <h3 data-en="Options &amp; indentation">Opsi &amp; indentasi</h3>
+            <p data-en=":set number, wrap, tabstop, shiftwidth, expandtab, autoindent, ignorecase, and :set all. Tab/Shift+Tab and Enter auto-indent work in Insert mode.">`:set number`, `wrap`, `tabstop`, `shiftwidth`, `expandtab`, `autoindent`, `ignorecase`, dan `:set all`. `Tab`/`Shift+Tab` serta auto-indent `Enter` bekerja di Insert mode.</p>
           </article>
 
           <article class="card">
@@ -183,7 +184,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"></path><path d="M8 11l4 4 4-4"></path><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
             </span>
             <h3 data-en="Always save LF">Selalu simpan LF</h3>
-            <p data-en="CRLF and CR are normalized on write, and files are written as raw UTF-8 without OS newline translation.">CRLF dan CR dinormalkan saat menulis, dan file ditulis sebagai UTF-8 mentah tanpa konversi newline OS.</p>
+            <p data-en="CRLF and CR are normalized on write, files use raw UTF-8, and non-empty files always end with one newline.">CRLF dan CR dinormalkan saat menulis, file memakai UTF-8 mentah, dan file non-kosong selalu diakhiri satu newline.</p>
           </article>
         </div>
       </div>
