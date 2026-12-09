@@ -67,7 +67,7 @@ EXECUTABLES = {
     *[f"system/bin/{name}" for name in COMMANDS],
 }
 
-EXCLUDE_DIRS = {".git", ".github", "build", "__pycache__", ".idea", ".vscode", "DOCS"}
+EXCLUDE_DIRS = {".git", ".github", "build", "__pycache__", ".idea", ".vscode", "DOCS", "standalone"}
 EXCLUDE_FILES = {
     ".DS_Store",
     "Thumbs.db",
@@ -78,6 +78,7 @@ EXCLUDE_FILES = {
     "README_EN.md",
     "requirements-vendor.txt",
     "zip.py",
+    "standalone-pyvim.py"
 }
 EXCLUDE_SUFFIXES = {".pyc", ".pyo", ".zip", ".whl"}
 
